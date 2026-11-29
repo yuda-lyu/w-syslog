@@ -66,6 +66,16 @@
 - **external 設定不全不會使建置失敗**:Node 內建模組(如 `module`、`worker_threads`)漏列 external,建置離開碼仍為 0,rollup 只警告(實測 `"module" is imported by "src/resolveFormatter.mjs", but could not be resolved – treating it as an external dependency.`,於副本移除 `module` 後實跑),`w-syslog.umd.js` 之 UMD 標頭與 node 載入測試(U2~U9)皆不變、仍綠;只有 pino 漏列會讓載入失敗。要鑑別內建模組漏列,須斷言建置輸出無此類警告(`test/unit-bundle.test.mjs` 建置(R7) 首案),不能只靠載入測試。
 - **變異證明之作法**:Write 一支暫存腳本(放 `./tmp/`,用畢即刪)於單一測試鎖內逐一改壞 `toolg/gDistRollup.mjs` 關鍵行(以 Buffer 保留 CRLF)、跑 `test/unit-bundle.test.mjs`(mocha json reporter 輸出到檔)、`finally` 還原並以雜湊回驗;8 次變異一次排鎖即可,不必每次各排一次(鎖等待約 2.5 分鐘)。
 
+## 二之六、sw740(2026-11-30)之教訓:本輪統計(R23)
+
+- **pino 寫出之 msg 先實跑探測再定取法,不憑讀碼推論**:實測(pino 10)第 2 引數非 undefined 者即 msg(含 `''`、`null`、物件,JSON 內 `msg` 鍵出現兩次、`JSON.parse` 取後者);`obj.msg` 為 `''` 或 `null` 時不退回 `err.message`(只有 undefined 才退回);Error 為第 1 引數時 msg 取第 2 引數否則其 message;`log.error(Symbol())` **不寫出任何列**(函數、陣列、`null` 寫出無 msg 之列)。測試以 30 種呼叫形式與 log 檔實際 msg 逐案比對,列數須相等(少一列即錯位,Symbol 須另案)。
+- **opt 之陣列鍵以檢測當下之副本使用**:`getOptReader` 之 check 只回布林、其後 `rd` 回呼叫端原陣列;若之後再讀該陣列,存取器元素、稀疏陣列之空洞與呼叫端之後續變動皆會使「檢測之值」不是「使用之值」(K4、V11)。作法:check 內以單次迴圈取副本並驗證,經閉包取出副本(`snapIgnoreEvents`)。
+- **「上限」變異須有「第 N+1 項恰在清單內」之資料**:首版之 101 項清單其項皆不等於被記錄之 event,「不限 100 項」之變異存活(M25);改為第 1 項即被記錄之 event 後轉紅。
+- **L3 對拍之假時鐘由腳本明確推進**:新版多呼叫 `Date.now()`(統計之 `time`、`startTime`)時,以呼叫次數遞增之假時鐘會使 pino 列之 `time` 位移而假紅;Error 之 `stack` 與事件 payload 內之夾名路徑須固定或正規化(兩次執行之呼叫堆疊行號不同);兩版於同一行程各跑一遍可免 `pid` 之差異。先以「多一檔、少一檔、改一個數字、多一事件」驗工具,再以產品變異(改動呼叫端之物件、多寫一檔、多觸發一事件)驗其鑑別力。
+- **eslint(standard + stroustrup)之測試寫法**:單行存取器 `{ get() { throw … } }` 報 brace-style(改 `get: () => boom(…)` 或多行)、`Map.prototype.set` 之暫時注入報 no-extend-native、包裝物件報 no-new-wrappers,後兩者以行內 `// eslint-disable-next-line` 並於注入處 `finally` 還原。
+- **新增大段碼後帳本站點行號全位移**:以 Grep 各錨點求新行號,Write 一支腳本逐列、逐項取代(每項須於該列恰出現一次,先全驗後寫),事後以 `sed -n` 抽查;`sed -i` 被守門 hooks 擋。Edit 工具對 CRLF 檔之多行錨點亦可匹配並保留行尾(事後以腳本數 CRLF 與裸 LF 驗)。
+- 變異以**鏡像根**(`./tmp/` 下之副本,只複製檔案,模組由上層 `node_modules` 解析)進行,repo 之 `src` 不被改動並以雜湊回驗;單批不超過約 14 項(每項約 20 秒,含鎖等待),以免超過前景指令時限。
+
 ## 三、探測與工具
 
 - 可重用之探測工具(皆在 `./tmp/probe/`,審計後保留供實作驗收;路徑以 `tmp/pkg/<變體>/` 為套件來源):`build.mjs`(rollupFile 建任意 src)、`matrix.mjs`(使用方式 × 變體)、`matrix2.mjs`(使用方式 12 × 結束方式 3 × cwd/fdLog 3)、`exitpaths.mjs`(結束路徑 × 筆數)、`parity.mjs`(src/bundle/dist 功能對照)、`bad-fdlog.mjs`、`folder-gone*.mjs`;驗證腳本在 `./tmp/validate/`(`check-entities.mjs`、`hist-dist-all.mjs`、`rerun-claims.sh`)。

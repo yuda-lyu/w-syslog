@@ -1,6 +1,6 @@
 {
   "name": "w-syslog",
-  "version": "1.0.77",
+  "version": "1.0.78",
   "main": "dist/w-syslog.umd.js",
   "dependencies": {
     "pino": "^10.4.0",

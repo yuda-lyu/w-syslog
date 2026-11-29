@@ -80,7 +80,7 @@
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WSyslog.mjs.html">WSyslog.mjs</a>, <a href="WSyslog.mjs.html#line80">line 80</a>
+        <a href="WSyslog.mjs.html">WSyslog.mjs</a>, <a href="WSyslog.mjs.html#line208">line 208</a>
     </li></ul></dd>
     
 
@@ -127,7 +127,7 @@
 
     <h5 class="h5-examples">Example</h5>
     
-    <pre class="prettyprint"><code>import fs from 'fs'import _ from 'lodash-es'import w from 'wsemi'import WSyslog from './src/WSyslog.mjs'w.fsCleanFolder('./_logs')let log = WSyslog()log.info({ event: 'runner', msg: 'start' })log.warn({ event: 'monitor-memory', msg: 'usage-high', ratio: 85.4 })log.error({ event: 'crash', msg: 'db connection', code: 500 })await log.clear() //顯式關閉, flush殘餘log並終止transport worker, 之後不可再呼叫log方法let vpfs = w.fsTreeFolder('./_logs', { levelLimit: 1 }) //log檔皆直接位於fdLog下, 只列第1層// console.log('vpfs', vpfs)let fp = _.get(vpfs, `0.path`, '')let jj = fs.readFileSync(fp, 'utf8')console.log(jj)// {"level":30,"time":1751780174415,"pid":24144,"hostname":"DESKTOP-6R7USAO","event":"runner","msg":"start"}// {"level":40,"time":1751780174415,"pid":24144,"hostname":"DESKTOP-6R7USAO","event":"monitor-memory","msg":"usage-high"}// {"level":50,"time":1751780174415,"pid":24144,"hostname":"DESKTOP-6R7USAO","event":"crash","msg":"db connection","code":500}</code></pre>
+    <pre class="prettyprint"><code>import fs from 'fs'import _ from 'lodash-es'import w from 'wsemi'import WSyslog from './src/WSyslog.mjs'w.fsCleanFolder('./_logs')let log = WSyslog()log.info({ event: 'runner', msg: 'start' })log.warn({ event: 'monitor-memory', msg: 'usage-high', ratio: 85.4 })log.error({ event: 'crash', msg: 'db connection', code: 500 })//本輪統計(只存於記憶體): 各等級次數、fatal/error之次數與依event之次數、最近之fatal/error紀錄let st = log.getStats()console.log(st.errorCount, st.errorByEvent, st.recent[0].msg)// 1 { crash: 1 } db connectionlog.resetStats() //歸零, 供下一輪重新統計await log.clear() //顯式關閉, flush殘餘log並終止transport worker, 之後不可再呼叫log方法let vpfs = w.fsTreeFolder('./_logs', { levelLimit: 1 }) //log檔皆直接位於fdLog下, 只列第1層// console.log('vpfs', vpfs)let fp = _.get(vpfs, `0.path`, '')let jj = fs.readFileSync(fp, 'utf8')console.log(jj)// {"level":30,"time":1751780174415,"pid":24144,"hostname":"DESKTOP-6R7USAO","event":"runner","msg":"start"}// {"level":40,"time":1751780174415,"pid":24144,"hostname":"DESKTOP-6R7USAO","event":"monitor-memory","msg":"usage-high"}// {"level":50,"time":1751780174415,"pid":24144,"hostname":"DESKTOP-6R7USAO","event":"crash","msg":"db connection","code":500}</code></pre>
 
 
 
@@ -379,6 +379,169 @@
         </tr>
 
     
+
+        <tr>
+            
+                <td class="name"><code>statsKeep</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Number</span>
+|
+
+<span class="param-type">String</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>3</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入本輪統計之getStats().recent至多保留最近幾則fatal/error級紀錄，有效整數（0～1000，數字字串轉換後使用），0代表不保留紀錄內容（各計數仍統計），給了而非預期者視為未給、改用預設，預設3</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>statsIgnoreEvents</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Array</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>[]</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入不計入本輪失敗之event名稱陣列（元素須為非空字串，至多100個，與紀錄之event全字串比對），fatal/error級紀錄之event在此陣列內者仍計入count與errorByEvent，但不計入errorCount、不進入recent，給了而非預期者（含任一元素不合）視為未給、改用預設，預設[]</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>debug</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Boolean</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>false</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入是否於opt.statsKeep、opt.statsIgnoreEvents非預期而改用預設時輸出警告布林值，須恰為true才生效，預設false；警告只含鍵名與預設，不含傳入之值，出口為opt.funLog（函數，未給則console.warn）</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>funLog</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">function</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>null</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入警告輸出函數，僅opt.debug為true時才讀，預設null</p></td>
+        </tr>
+
+    
     </tbody>
 </table>
 
@@ -408,7 +571,7 @@
 
         
 <div class="param-desc">
-    <p>回傳log物件，提供fatal、error、warn、info、debug、trace紀錄函數，cleanLogs手動清理函數，及clear顯式關閉函數（回傳Promise，將殘餘log寫出後結束transport worker並停止清理計時器，附逾時保險預設60000ms可由opt.timeLimit調整，逾時時直接終止worker、可能遺失尚未寫出之log並記於stderr，冪等；clear之後不可再呼叫任何log方法：clear進行中（尚未resolve）呼叫者不會寫出並觸發'writeError'事件，clear完成後呼叫者宿主會因worker已結束而拋錯）。log物件為事件物件：呼叫各等級紀錄函數時觸發同名事件（payload為{ args }），cleanLogs刪檔時觸發'delete'事件（payload為{ fp, fn }）；建立時之首次清理於WSyslog回傳後之下一個事件迴圈輪次執行，建立後立即掛上之監聽器可收到其事件，於此之前即呼叫clear者不執行首次清理；clear被呼叫後即停止自動清理（手動cleanLogs不受限）；寫檔失敗或transport出錯時不終止宿主，改觸發'writeError'事件（payload為Error物件；無人監聽時不拋）並記於stderr；'error'事件只代表呼叫error函數，不承載寫檔失敗。opt.fdLog不可建立、opt.timeZone無效、formatter解析不到、或pino被以瀏覽器版打包時，WSyslog同步拋錯</p>
+    <p>回傳log物件，提供fatal、error、warn、info、debug、trace紀錄函數，cleanLogs手動清理函數，及clear顯式關閉函數（回傳Promise，將殘餘log寫出後結束transport worker並停止清理計時器，附逾時保險預設60000ms可由opt.timeLimit調整，逾時時直接終止worker、可能遺失尚未寫出之log並記於stderr，冪等；clear之後不可再呼叫任何log方法：clear進行中（尚未resolve）呼叫者不會寫出並觸發'writeError'事件，clear完成後呼叫者宿主會因worker已結束而拋錯）。log物件為事件物件：呼叫各等級紀錄函數時觸發同名事件（payload為{ args }），cleanLogs刪檔時觸發'delete'事件（payload為{ fp, fn }）；建立時之首次清理於WSyslog回傳後之下一個事件迴圈輪次執行，建立後立即掛上之監聽器可收到其事件，於此之前即呼叫clear者不執行首次清理；clear被呼叫後即停止自動清理（手動cleanLogs不受限）；寫檔失敗或transport出錯時不終止宿主，改觸發'writeError'事件（payload為Error物件；無人監聽時不拋）並記於stderr；'error'事件只代表呼叫error函數，不承載寫檔失敗。opt.fdLog不可建立、opt.timeZone無效、formatter解析不到、或pino被以瀏覽器版打包時，WSyslog同步拋錯。log物件另提供getStats與resetStats兩個本輪統計函數（只存於記憶體、與寫檔無關，不改變寫出之內容與事件，clear之後仍可呼叫）：getStats()回傳快照物件{ startTime, count, errorCount, errorByEvent, recent }——startTime為建立或最近一次resetStats之時間（毫秒時間戳），count為fatal、error、warn、info、debug、trace各等級方法之呼叫次數（含pino預設即濾除而不寫出之debug、trace，亦含transport出錯後不再寫出者），errorCount為fatal與error之次數（不含opt.statsIgnoreEvents所列event，即「本輪有無錯誤」之判準），errorByEvent為fatal與error依event之次數（含statsIgnoreEvents所列者；無event者之鍵為空字串，不同event至多100個，超出者併入'(other)'），recent為最近opt.statsKeep則fatal/error級紀錄（不含statsIgnoreEvents所列）之陣列，由舊至新，每則為{ level, event, msg, time }（msg為pino實際寫出之msg轉為字串、不還原%s插值，msg與event皆經wsemi maskDiagText遮憑證，msg至多200字元、event至多100字元；time為毫秒時間戳）；resetStats()將全部統計歸零並重設startTime</p>
 </div>
 
 
@@ -467,7 +630,7 @@
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Nov 29 2026 23:35:26 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Nov 30 2026 00:50:50 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

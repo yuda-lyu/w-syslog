@@ -65,6 +65,34 @@ log.on('writeError', (err) => {
 ```
 - If `clear()` times out (`timeLimit`, default 60000 ms), the worker is terminated, logs not yet written may be lost, and a notice is written to stderr.
 
+## Run statistics
+`log.getStats()` returns a snapshot of what has been logged since the logger was created or since the last `log.resetStats()`, so a batch program can tell at the end of a round whether anything went wrong and why, without wrapping the logger. The statistics live in memory only, are independent of the log files, and do not change what is written or which events are emitted. They are still available after `clear()`.
+```alias
+let log = WSyslog({ statsKeep: 3, statsIgnoreEvents: ['proc-retry'] })
+log.resetStats() //start of a round
+log.info({ event: 'runner', msg: 'start' })
+log.error({ event: 'proc-retry', msg: 'download failed, will retry' }) //ignored by errorCount and recent
+log.error({ event: 'crash', msg: 'db connection' })
+
+let st = log.getStats()
+// {
+//   startTime: 1764384000000,                       //creation or last resetStats(), epoch ms
+//   count: { fatal: 0, error: 2, warn: 0, info: 1, debug: 0, trace: 0 },  //calls per level
+//   errorCount: 1,                                  //fatal + error, excluding statsIgnoreEvents
+//   errorByEvent: { 'proc-retry': 1, crash: 1 },    //fatal + error per event, including ignored ones
+//   recent: [ { level: 'error', event: 'crash', msg: 'db connection', time: 1764384001234 } ]
+// }
+if (st.errorCount > 0) {
+    // st.recent holds the last statsKeep fatal/error records, oldest first
+}
+```
+- `count` counts calls of the level methods, including `debug` and `trace` (which pino filters out at its default level, so they are never written) and calls made after the transport died.
+- `errorCount` is the number of `fatal` and `error` calls whose `event` is not in `opt.statsIgnoreEvents`. Ignored events still appear in `count` and `errorByEvent`, but never in `errorCount` or `recent`, so a flood of retryable failures can not push the real error out of `recent`. An ignored name is compared with the whole `event` string.
+- `errorByEvent` is keyed by the `event` field of the logged object (an empty string when there is none). At most 100 distinct events are kept, the rest are added up under `'(other)'`.
+- `recent` keeps the last `opt.statsKeep` (integer 0 to 1000, default 3) `fatal`/`error` records as `{ level, event, msg, time }`. `msg` is the string pino writes as `msg` (the second argument if given, else the `msg` field, else the message of the `err` field; an `Error` as first argument gives its message), converted to a string; the printf-style interpolation of pino (`%s`) is not applied. `event` and `msg` are passed through wsemi `maskDiagText` (credentials such as URL user info, `password=`, `token:` and Bearer values only) and then cut to 100 and 200 characters, with `...` at the cut. The log files themselves are not masked.
+- `opt.statsKeep` and `opt.statsIgnoreEvents`: a value that is not as expected (for example a negative number, or an array containing a non-string) is treated as not given and the default is used; a bad element makes the whole `statsIgnoreEvents` count as not given, so no failure is hidden. Pass `debug: true` (and optionally `funLog`) to get a warning that never contains the given value.
+- `getStats()` returns a new object on every call, so it can be modified or serialized (for example into a state file) without affecting the logger. The object passed to a log method is read once more by the statistics (`event`, `msg`, `err.message`), so an accessor property is read one extra time.
+
 ## Bundling
 - Bundling w-syslog into a downstream bundle with w-package-tools `rollupFile` is supported. List `pino` as external (bundling pino itself is not supported, see pino `docs/bundling.md`), and listing `module` and `worker_threads` as external is recommended.
 - w-syslog must stay installed, so that `w-syslog/src/formatter.mjs` (the transport worker target) can be resolved from the bundle location or the working directory.
