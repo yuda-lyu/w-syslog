@@ -80,7 +80,7 @@
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WSyslog.mjs.html">WSyslog.mjs</a>, <a href="WSyslog.mjs.html#line207">line 207</a>
+        <a href="WSyslog.mjs.html">WSyslog.mjs</a>, <a href="WSyslog.mjs.html#line244">line 244</a>
     </li></ul></dd>
     
 
@@ -194,7 +194,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入設定物件，預設{}</p>
+            <td class="description last"><p>輸入設定物件，須為一般物件（原型為Object.prototype或null），各鍵只讀其自有屬性且每鍵只讀一次，繼承之鍵視為未給；因讀取下列嚴格鍵（fdLog、timeZone、numKeep），opt給了而非一般物件（陣列、函數、字串、數字、類別實例、Map等）或不可讀（已撤銷之Proxy）時同步拋錯'invalid opt: must be a readable object'；嚴格鍵依fdLog、timeZone、numKeep之序檢查，皆先於建立資料夾、啟動transport worker與一般鍵之警告；未給(undefined、null)時各鍵取預設，預設{}</p>
                 <h6>Properties</h6>
                 
 
@@ -257,7 +257,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入儲存log資料夾字串，預設'./_logs'</p></td>
+            <td class="description last"><p>輸入儲存log資料夾字串，亦為自動清理刪除舊log檔之資料夾，須為非空字串且不含NUL字元，未給(undefined、null)取預設；為寫入與刪除目標，給了而無效即同步拋錯、不改用預設：非原始字串（含包裝String）、空字串或讀取拋錯為'invalid opt.fdLog: must be a non-empty string'，含NUL字元為'invalid opt.fdLog: must not contain a NUL character'（皆不帶輸入值），預設'./_logs'</p></td>
         </tr>
 
     
@@ -297,7 +297,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入儲存log時分檔模式字串，可選'day'、'hr'，分別代表每日或每時分檔，預設'day'</p></td>
+            <td class="description last"><p>輸入儲存log時分檔模式字串，可選'day'、'hr'，分別代表每日或每時分檔，給了而非上列之值或讀取拋錯者視為未給、改用預設（opt.debug為true時警告），預設'day'</p></td>
         </tr>
 
     
@@ -337,7 +337,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入時區字串（IANA格式如'Asia/Taipei'、'UTC'），用於決定切檔邊界與檔名，預設null代表使用系統時區</p></td>
+            <td class="description last"><p>輸入時區字串（IANA格式如'Asia/Taipei'、'UTC'，須為執行環境Intl.DateTimeFormat所接受者），用於決定切檔邊界與檔名，未給(undefined、null)代表使用系統時區；決定切檔邊界與檔名，給了而無效（非原始字串、空字串、非有效時區名稱或讀取拋錯）即同步拋錯&quot;invalid opt.timeZone: must be an IANA time zone name on this runtime, e.g. 'Asia/Taipei'&quot;（不帶輸入值）、不改用系統時區，預設null</p></td>
         </tr>
 
     
@@ -351,6 +351,9 @@
             
                 
 <span class="param-type">Number</span>
+|
+
+<span class="param-type">String</span>
 
 
 
@@ -375,7 +378,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入保留log檔案數量整數，超出最舊檔將被自動刪除，預設於day模式為365、hr模式為365*24（約等同保留一年）</p></td>
+            <td class="description last"><p>輸入保留log檔案數量正整數（數字字串轉換後使用），超出最舊檔將被自動刪除，未給(undefined、null)時於day模式為365、hr模式為365*24（約等同保留一年）；決定自動刪檔之時機，給了而非正整數（0、負數、小數、Infinity、超出安全整數、'0x10'等非十進位字串、非數字）或讀取拋錯即同步拋錯'invalid opt.numKeep: must be a positive integer'（不帶輸入值）、不改用預設</p></td>
         </tr>
 
     
@@ -498,7 +501,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入是否於opt.statsKeep、opt.statsIgnoreEvents非預期或讀取拋錯而改用預設時輸出警告布林值，須恰為true才生效，預設false；警告只含鍵名與預設，不含傳入之值，出口為opt.funLog（函數，未給則console.warn）；opt.statsKeep、opt.statsIgnoreEvents、opt.debug、opt.funLog只於opt為一般物件（原型為Object.prototype或null）時讀其自有屬性且每鍵只讀一次，繼承之鍵或opt非一般物件時視為未給</p></td>
+            <td class="description last"><p>輸入是否於opt.interval、opt.statsKeep、opt.statsIgnoreEvents非預期或讀取拋錯而改用預設時輸出警告布林值，須恰為true才生效，預設false；警告只含鍵名與預設，不含傳入之值，出口為opt.funLog（函數，未給則console.warn）；嚴格鍵（fdLog、timeZone、numKeep）給了而無效為拋錯，不經警告</p></td>
         </tr>
 
     
@@ -571,7 +574,7 @@
 
         
 <div class="param-desc">
-    <p>回傳log物件，提供fatal、error、warn、info、debug、trace紀錄函數，cleanLogs手動清理函數，及clear顯式關閉函數（回傳Promise，將殘餘log寫出後結束transport worker並停止清理計時器，附逾時保險預設60000ms可由opt.timeLimit調整，逾時時直接終止worker、可能遺失尚未寫出之log並記於stderr，冪等；clear之後不可再呼叫任何log方法：clear進行中（尚未resolve）呼叫者不會寫出並觸發'writeError'事件，clear完成後呼叫者宿主會因worker已結束而拋錯）。log物件為事件物件：呼叫各等級紀錄函數時觸發同名事件（payload為{ args }），cleanLogs刪檔時觸發'delete'事件（payload為{ fp, fn }）；建立時之首次清理於WSyslog回傳後之下一個事件迴圈輪次執行，建立後立即掛上之監聽器可收到其事件，於此之前即呼叫clear者不執行首次清理；clear被呼叫後即停止自動清理（手動cleanLogs不受限）；寫檔失敗或transport出錯時不終止宿主，改觸發'writeError'事件（payload為Error物件；無人監聽時不拋）並記於stderr；'error'事件只代表呼叫error函數，不承載寫檔失敗。opt.fdLog不可建立、opt.timeZone無效、formatter解析不到、或pino被以瀏覽器版打包時，WSyslog同步拋錯。log物件另提供getStats與resetStats兩個本輪統計函數（只存於記憶體、與寫檔無關，不改變寫出之內容與事件，clear之後仍可呼叫）：getStats()回傳快照物件{ startTime, count, errorCount, errorByEvent, recent }——startTime為建立或最近一次resetStats之時間（毫秒時間戳），count為fatal、error、warn、info、debug、trace各等級方法之呼叫次數（含pino預設即濾除而不寫出之debug、trace，亦含transport出錯後不再寫出者），errorCount為fatal與error之次數（不含opt.statsIgnoreEvents所列event，即「本輪有無錯誤」之判準），errorByEvent為fatal與error依event之次數（含statsIgnoreEvents所列者；無event者之鍵為空字串，不同event至多100個，超出者併入'(other)'），recent為最近opt.statsKeep則fatal/error級紀錄（不含statsIgnoreEvents所列）之陣列，由舊至新，每則為{ level, event, msg, time }（msg為pino實際寫出之msg轉為字串、不還原%s插值，msg與event皆經wsemi maskDiagText遮憑證，msg至多200字元、event至多100字元；time為毫秒時間戳）；resetStats()將全部統計歸零並重設startTime</p>
+    <p>回傳log物件，提供fatal、error、warn、info、debug、trace紀錄函數，cleanLogs手動清理函數，及clear顯式關閉函數（回傳Promise，將殘餘log寫出後結束transport worker並停止清理計時器，附逾時保險預設60000ms可由clear之opt.timeLimit調整（有效整數1～2147483647毫秒，數字字串轉換後使用；clear之opt須為一般物件、只讀自有屬性，給了而非預期、超出範圍或讀取拋錯者視為未給、改用預設，clear之opt.debug為true時經其opt.funLog或console.warn警告且不含傳入之值），逾時時直接終止worker、可能遺失尚未寫出之log並記於stderr，冪等；clear之後不可再呼叫任何log方法：clear進行中（尚未resolve）呼叫者不會寫出並觸發'writeError'事件，clear完成後呼叫者宿主會因worker已結束而拋錯）。log物件為事件物件：呼叫各等級紀錄函數時觸發同名事件（payload為{ args }），cleanLogs刪檔時觸發'delete'事件（payload為{ fp, fn }）；建立時之首次清理於WSyslog回傳後之下一個事件迴圈輪次執行，建立後立即掛上之監聽器可收到其事件，於此之前即呼叫clear者不執行首次清理；clear被呼叫後即停止自動清理（手動cleanLogs不受限）；寫檔失敗或transport出錯時不終止宿主，改觸發'writeError'事件（payload為Error物件；無人監聽時不拋）並記於stderr；'error'事件只代表呼叫error函數，不承載寫檔失敗。opt給了而非一般物件、opt.fdLog、opt.timeZone、opt.numKeep給了而無效、opt.fdLog不可建立（訊息為固定詞彙加系統錯誤碼，如'w-syslog: can not create fdLog (code ENOTDIR)'，路徑已存在而非資料夾者為'w-syslog: can not create fdLog (exists and is not a folder)'，皆不帶路徑）、formatter解析不到、或pino被以瀏覽器版打包時，WSyslog同步拋錯。log物件另提供getStats與resetStats兩個本輪統計函數（只存於記憶體、與寫檔無關，不改變寫出之內容與事件，clear之後仍可呼叫）：getStats()回傳快照物件{ startTime, count, errorCount, errorByEvent, recent }——startTime為建立或最近一次resetStats之時間（毫秒時間戳），count為fatal、error、warn、info、debug、trace各等級方法之呼叫次數（含pino預設即濾除而不寫出之debug、trace，亦含transport出錯後不再寫出者），errorCount為fatal與error之次數（不含opt.statsIgnoreEvents所列event，即「本輪有無錯誤」之判準），errorByEvent為fatal與error依event之次數（含statsIgnoreEvents所列者；無event者之鍵為空字串，不同event至多100個，超出者併入'(other)'），recent為最近opt.statsKeep則fatal/error級紀錄（不含statsIgnoreEvents所列）之陣列，由舊至新，每則為{ level, event, msg, time }（msg為pino實際寫出之msg轉為字串、不還原%s插值，msg與event皆經wsemi maskDiagText遮憑證，msg至多200字元、event至多100字元；time為毫秒時間戳）；resetStats()將全部統計歸零並重設startTime</p>
 </div>
 
 
@@ -630,7 +633,7 @@
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 01 2026 21:34:34 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 02 2026 04:45:19 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
