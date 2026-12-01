@@ -7,7 +7,6 @@ import genPm from 'wsemi/src/genPm.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import ispint from 'wsemi/src/ispint.mjs'
 import cint from 'wsemi/src/cint.mjs'
-import iseint from 'wsemi/src/iseint.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import maskDiagText from 'wsemi/src/maskDiagText.mjs'
 import fsCreateFolder from 'wsemi/src/fsCreateFolder.mjs'
@@ -169,7 +168,7 @@ let snapIgnoreEvents = (v) => {
  * @param {Number} [opt.numKeep] 輸入保留log檔案數量整數，超出最舊檔將被自動刪除，預設於day模式為365、hr模式為365*24（約等同保留一年）
  * @param {Number|String} [opt.statsKeep=3] 輸入本輪統計之getStats().recent至多保留最近幾則fatal/error級紀錄，有效整數（0～1000，數字字串轉換後使用），0代表不保留紀錄內容（各計數仍統計），給了而非預期者視為未給、改用預設，預設3
  * @param {Array} [opt.statsIgnoreEvents=[]] 輸入不計入本輪失敗之event名稱陣列（元素須為非空字串，至多100個，與紀錄之event全字串比對），fatal/error級紀錄之event在此陣列內者仍計入count與errorByEvent，但不計入errorCount、不進入recent，給了而非預期者（含任一元素不合）視為未給、改用預設，預設[]
- * @param {Boolean} [opt.debug=false] 輸入是否於opt.statsKeep、opt.statsIgnoreEvents非預期而改用預設時輸出警告布林值，須恰為true才生效，預設false；警告只含鍵名與預設，不含傳入之值，出口為opt.funLog（函數，未給則console.warn）
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt.statsKeep、opt.statsIgnoreEvents非預期或讀取拋錯而改用預設時輸出警告布林值，須恰為true才生效，預設false；警告只含鍵名與預設，不含傳入之值，出口為opt.funLog（函數，未給則console.warn）；opt.statsKeep、opt.statsIgnoreEvents、opt.debug、opt.funLog只於opt為一般物件（原型為Object.prototype或null）時讀其自有屬性且每鍵只讀一次，繼承之鍵或opt非一般物件時視為未給
  * @param {Function} [opt.funLog=null] 輸入警告輸出函數，僅opt.debug為true時才讀，預設null
  * @returns {Object} 回傳log物件，提供fatal、error、warn、info、debug、trace紀錄函數，cleanLogs手動清理函數，及clear顯式關閉函數（回傳Promise，將殘餘log寫出後結束transport worker並停止清理計時器，附逾時保險預設60000ms可由opt.timeLimit調整，逾時時直接終止worker、可能遺失尚未寫出之log並記於stderr，冪等；clear之後不可再呼叫任何log方法：clear進行中（尚未resolve）呼叫者不會寫出並觸發'writeError'事件，clear完成後呼叫者宿主會因worker已結束而拋錯）。log物件為事件物件：呼叫各等級紀錄函數時觸發同名事件（payload為{ args }），cleanLogs刪檔時觸發'delete'事件（payload為{ fp, fn }）；建立時之首次清理於WSyslog回傳後之下一個事件迴圈輪次執行，建立後立即掛上之監聽器可收到其事件，於此之前即呼叫clear者不執行首次清理；clear被呼叫後即停止自動清理（手動cleanLogs不受限）；寫檔失敗或transport出錯時不終止宿主，改觸發'writeError'事件（payload為Error物件；無人監聽時不拋）並記於stderr；'error'事件只代表呼叫error函數，不承載寫檔失敗。opt.fdLog不可建立、opt.timeZone無效、formatter解析不到、或pino被以瀏覽器版打包時，WSyslog同步拋錯。log物件另提供getStats與resetStats兩個本輪統計函數（只存於記憶體、與寫檔無關，不改變寫出之內容與事件，clear之後仍可呼叫）：getStats()回傳快照物件{ startTime, count, errorCount, errorByEvent, recent }——startTime為建立或最近一次resetStats之時間（毫秒時間戳），count為fatal、error、warn、info、debug、trace各等級方法之呼叫次數（含pino預設即濾除而不寫出之debug、trace，亦含transport出錯後不再寫出者），errorCount為fatal與error之次數（不含opt.statsIgnoreEvents所列event，即「本輪有無錯誤」之判準），errorByEvent為fatal與error依event之次數（含statsIgnoreEvents所列者；無event者之鍵為空字串，不同event至多100個，超出者併入'(other)'），recent為最近opt.statsKeep則fatal/error級紀錄（不含statsIgnoreEvents所列）之陣列，由舊至新，每則為{ level, event, msg, time }（msg為pino實際寫出之msg轉為字串、不還原%s插值，msg與event皆經wsemi maskDiagText遮憑證，msg至多200字元、event至多100字元；time為毫秒時間戳）；resetStats()將全部統計歸零並重設startTime
  * @example
@@ -237,10 +236,10 @@ function WSyslog(opt = {}) {
     }
     numKeep = cint(numKeep)
 
-    //statsKeep、statsIgnoreEvents, 本輪統計之設定(規則帳本R23), 經wsemi getOptReader讀取: 給了就檢測, 非預期之輸入視為未給而改用預設(輸入參數之檢測機制K3), opt.debug為true時另警告(不含傳入之值)
-    //statsKeep為有效整數(數字字串轉換後使用, K4), 0代表recent不保留內容; statsIgnoreEvents任一元素不合即整個視為未給(寧多計失敗, 不漏計), 以snapIgnoreEvents之副本使用(檢測之值即使用之值)
+    //statsKeep、statsIgnoreEvents, 本輪統計之設定(規則帳本R23), 經wsemi getOptReader讀取(opt須為一般物件、只讀自有屬性、每鍵只取一次, V4、V11): 給了就檢測, 非預期之輸入與讀取拋錯視為未給而改用預設(輸入參數之檢測機制K3), opt.debug為true時另警告(不含傳入之值)
+    //statsKeep以rd.int讀取: iseint判定之有效整數(數字字串以cint轉為數值, K4), 0代表recent不保留內容; statsIgnoreEvents任一元素不合即整個視為未給(寧多計失敗, 不漏計), 以snapIgnoreEvents之副本使用(檢測之值即使用之值)
     let rd = getOptReader('w-syslog WSyslog', opt)
-    let statsKeep = Number(rd('statsKeep', STATS_KEEP_DEFAULT, (v) => iseint(v, { min: 0, max: STATS_KEEP_MAX }), `an integer from 0 to ${STATS_KEEP_MAX}`, String(STATS_KEEP_DEFAULT)))
+    let statsKeep = rd.int('statsKeep', STATS_KEEP_DEFAULT, { min: 0, max: STATS_KEEP_MAX }, `an integer from 0 to ${STATS_KEEP_MAX}`)
     let ignoreEvents = []
     rd('statsIgnoreEvents', [], (v) => {
         let r = snapIgnoreEvents(v)

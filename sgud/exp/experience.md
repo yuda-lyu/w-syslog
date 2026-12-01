@@ -76,6 +76,13 @@
 - **新增大段碼後帳本站點行號全位移**:以 Grep 各錨點求新行號,Write 一支腳本逐列、逐項取代(每項須於該列恰出現一次,先全驗後寫),事後以 `sed -n` 抽查;`sed -i` 被守門 hooks 擋。Edit 工具對 CRLF 檔之多行錨點亦可匹配並保留行尾(事後以腳本數 CRLF 與裸 LF 驗)。
 - 變異以**鏡像根**(`./tmp/` 下之副本,只複製檔案,模組由上層 `node_modules` 解析)進行,repo 之 `src` 不被改動並以雜湊回驗;單批不超過約 14 項(每項約 20 秒,含鎖等待),以免超過前景指令時限。
 
+## 二之七、sl789(2026-12-01)之教訓:改用 wsemi `rd.int`
+
+- **鏡像根須含 `package.json`**:`resolveFormatter` 以套件根(`package.json` 之 `name`)定位 `src/formatter.mjs`,鏡像只放 `src`、`test` 時全部案以 `can not resolve transport target` 失敗——屬鏡像所致,不是修前紅;R7 建置案另需 `toolg/`(無則記為鏡像所致)。舊版 wsemi 放鏡像根之 `node_modules/wsemi`(`npm pack wsemi@<舊版>` 解開),其餘相依由上層 `node_modules` 解析。
+- **依賴之行為改變(非本庫改碼)亦補案並以修前紅驗**:wsemi 1.9.91 之 `getOptReader` 改為只讀一般物件之自有屬性、讀取拋錯於 debug 時亦警告;補之案以「HEAD 之 `src` + wsemi 1.9.90」之鏡像根跑須轉紅。一案內多個獨立述語(V4 與 V11)先拆成兩案,否則首個斷言即停、後段之鑑別力未證。
+- **`rd.int` 換掉 `Number(rd(…, iseint…))` 為等價改寫**:`iseint` 有效之值 `cint` 與 `Number` 結果相同(`-0` 正規化為 `0`);「改回不轉換之 `rd`」之變異存活,因 `statsKeep` 只用於與數字之關係比較(隨機對拍 20 萬筆差異 0),同 sw740 之 M22。
+- 寫測試前先讀本檔(二之六已記單行存取器之 brace-style,本輪仍重犯一次,由 eslint 攔下)。
+
 ## 三、探測與工具
 
 - 可重用之探測工具(皆在 `./tmp/probe/`,審計後保留供實作驗收;路徑以 `tmp/pkg/<變體>/` 為套件來源):`build.mjs`(rollupFile 建任意 src)、`matrix.mjs`(使用方式 × 變體)、`matrix2.mjs`(使用方式 12 × 結束方式 3 × cwd/fdLog 3)、`exitpaths.mjs`(結束路徑 × 筆數)、`parity.mjs`(src/bundle/dist 功能對照)、`bad-fdlog.mjs`、`folder-gone*.mjs`;驗證腳本在 `./tmp/validate/`(`check-entities.mjs`、`hist-dist-all.mjs`、`rerun-claims.sh`)。

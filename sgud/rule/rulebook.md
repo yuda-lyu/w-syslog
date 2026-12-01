@@ -195,38 +195,38 @@
 - 規則三(msg 與 event 之取法):對應 pino 實際寫出之 msg(實跑探測,測試以 30 種呼叫形式與 log 檔逐案比對):第 2 引數非 undefined 者即 msg(含 `''`;非文字者為 `''`),否則物件取 `obj.msg`(非 undefined 者,含 `''`、`null`),無則取 `obj.err.message`;Error 為第 1 引數時取第 2 引數,無則取其 message;`null`/`undefined` 為第 1 引數時取第 2 引數;字串、數字、布林、bigint 為第 1 引數時取其文字;一律轉為字串(數字、布林、bigint 轉字串,物件為 `''`);不還原 pino 之 printf 式插值(K11)。event 取 `obj.event`(須為字串,否則 `''`)。讀取拋錯(存取器、已撤銷之 Proxy)之欄位視為空字串,不使記錄拋錯、不使計數漏計。
 - 規則四(輸出通道之遮罩與有界,依 dspec〈診斷輸出與遮罩〉D3、D4):`getStats()` 為新增之對外輸出通道,`msg` 與 `event` 皆先經 wsemi `maskDiagText(s, [])` 遮憑證(只遮憑證:網址帳密、`password=`、`token:`、Bearer 等,不遮路徑)再截斷(msg 至多 200 字元、event 至多 100 字元,超出接 `...`,截斷點落在代理對中間時多捨一個碼元);先遮後截以免截斷點留下殘缺之憑證;`errorByEvent` 之鍵為遮罩截斷後之 event,不同 event 至多 100 個(超出併入 `'(other)'`,K13);`recent` 至多 `statsKeep` 則。log 檔本身之內容不遮罩(既有行為不變)。`maskDiagText` 自身有長度上限(2 萬字元)且永不拋錯。
 - 規則五(快照):`getStats()` 每次回傳新物件(`count`、`errorByEvent`、`recent` 皆為副本,可 JSON 往返,`errorByEvent` 以 `Object.fromEntries` 產生使 `__proto__` 等亦為自有鍵);`resetStats()` 歸零並重設 `startTime`(不動 `statsKeep`、`statsIgnoreEvents`);兩者於 `clear()` 之後仍可呼叫。
-- 規則六(opt,依 dspec〈輸入參數之檢測機制〉K3、K4、K9、V9、V11):`opt.statsKeep`(有效整數 0~1000,數字字串轉換後使用)與 `opt.statsIgnoreEvents`(至多 100 項、每項非空字串之陣列)經 wsemi `getOptReader` 讀取:給了而非預期者視為未給、改用預設,`opt.debug === true` 時警告(不含傳入之值,出口 `opt.funLog` 或 `console.warn`);`statsIgnoreEvents` 任一元素不合(含稀疏陣列之空洞、存取器拋錯)即整個視為未給(寧多計失敗,不漏計),且以檢測當下取得之副本使用(`snapIgnoreEvents`,每元素只讀一次,不隨呼叫端之陣列後續變動);不改寫呼叫端之 opt;既有之 `fdLog`、`interval`、`numKeep`、`timeZone` 之讀法不動(行為不變),故 `opt.debug`、`opt.funLog` 目前只用於上列兩鍵。
+- 規則六(opt,依 dspec〈輸入參數之檢測機制〉K3、K4、K9、V4、V9、V11):`opt.statsKeep`(有效整數 0~1000,數字字串轉換後使用;以 `rd.int` 讀取——`iseint` 判定、`cint` 轉數值,2026-12-01 sl789 起,取代自寫之 `Number(rd(…, iseint…))`)與 `opt.statsIgnoreEvents`(至多 100 項、每項非空字串之陣列)經 wsemi `getOptReader` 讀取:opt 須為一般物件(原型為 `Object.prototype` 或 `null`)、只讀自有屬性、每鍵只取一次(wsemi 1.9.91 起;非一般物件之 opt 與繼承之鍵視為未給,`opt.debug` 亦讀不到),給了而非預期者與讀取拋錯者視為未給、改用預設,`opt.debug === true` 時警告(不含傳入之值與拋出之內容,出口 `opt.funLog` 或 `console.warn`;讀取拋錯者之 `reason` 為 `'unreadable'`,wsemi 1.9.91 起);`statsIgnoreEvents` 任一元素不合(含稀疏陣列之空洞、存取器拋錯)即整個視為未給(寧多計失敗,不漏計),且以檢測當下取得之副本使用(`snapIgnoreEvents`,每元素只讀一次,不隨呼叫端之陣列後續變動);不改寫呼叫端之 opt;既有之 `fdLog`、`interval`、`numKeep`、`timeZone` 之讀法不動(行為不變),故 `opt.debug`、`opt.funLog` 目前只用於上列兩鍵。
 - 規則七:不得新增 `src/` 檔(`unit-bundle` 斷言 dist 恰三支 umd);統計邏輯留在 `src/WSyslog.mjs`。
-- 盤點:`git grep -nE "ev\.emit\(" -- src`(判準:3 站點,不變);`git grep -nE "recordStats" -- src`(判準:定義 1 處、`wrap` 內呼叫 1 處且先於 `ev.emit(level`);`git grep -nE "maskDiagText|getOptReader|iseint" -- src`(判準:只用於統計之遮罩與兩個 opt 鍵)。
-- 測試:`test/unit-stats.test.mjs`(26 案);變異 53 項(2026-11-30,鏡像根逐項改壞 `src/WSyslog.mjs` 後只跑該檔):51 項轉紅,2 項存活皆為等價或防禦性(M22 `Number()` 轉換:JS 比較運算對數字字串與 `Number()` 同為 ToNumber;M37 `pickEventMsg` 外層 catch:內部各步已逐一隔離,無輸入可達)。
+- 盤點:`git grep -nE "ev\.emit\(" -- src`(判準:3 站點,不變);`git grep -nE "recordStats" -- src`(判準:定義 1 處、`wrap` 內呼叫 1 處且先於 `ev.emit(level`);`git grep -nE "maskDiagText|getOptReader|iseint|rd\.int" -- src`(判準:只用於統計之遮罩與兩個 opt 鍵;`iseint` 0 處、`rd.int` 1 處〔statsKeep〕、`Number(rd` 0 處,2026-12-01 起)。
+- 測試:`test/unit-stats.test.mjs`(28 案;2026-12-01 sl789 新增 V4〔非一般物件與繼承之鍵不讀、原型為 null 者照讀〕、V11／K9〔讀取拋錯於 debug 時警告 `reason: 'unreadable'`、每鍵只取一次〕2 案,有效值清單補 `'+2'`、`'-0'`);變異 53 項(2026-11-30,鏡像根逐項改壞 `src/WSyslog.mjs` 後只跑該檔):51 項轉紅,2 項存活皆為等價或防禦性(M22 `Number()` 轉換:JS 比較運算對數字字串與 `Number()` 同為 ToNumber;M37 `pickEventMsg` 外層 catch:內部各步已逐一隔離,無輸入可達)。2026-12-01 sl789 對 `rd.int` 之一行另植 5 項:下限 0→1、拿掉上限、預設 3→5、範圍為空 4 項轉紅;「改回不轉換之 `rd`(回原字串)」存活,同 M22 為等價(`statsKeep` 只用於 `statsKeep <= 0`、`recent.length > statsKeep` 兩個與數字之關係比較;隨機對拍 20 萬個 `iseint` 有效之數字字串〔空白、正負號、`.0`、科學記號、前導 0、`-0`〕,與 `Number()` 結果之差異 0)。新增 2 案以鏡像根(HEAD 之 `src` + wsemi 1.9.90)跑皆轉紅。
 
-## 三、站點狀態(2026-10-14 run02 實作後,以 §二之盤點指令實跑;`src/WSyslog.mjs` 行號於 2026-11-30 新增 R23 後重核)
+## 三、站點狀態(2026-10-14 run02 實作後,以 §二之盤點指令實跑;`src/WSyslog.mjs` 行號於 2026-11-30 新增 R23 後重核、2026-12-01 sl789 刪除第 10 行之 import 後其後行號全數減 1)
 
 | 規則 | 站點 | 狀態 |
 |---|---|---|
 | R1 | `src/*.mjs` 頂層 | 已套:盤點 0 筆(修前 `src/WSyslog.mjs:15`、:16) |
 | R2 | `src/*.mjs` | 已套:盤點 0 筆(修前即 0 筆) |
-| R3 | `src/WSyslog.mjs:24`(`getFpFormatter` 函式內,唯一一處);`src/resolveFormatter.mjs` 不讀 `import.meta` | 已套 |
-| R4 | `src/resolveFormatter.mjs`(a)~(d);`src/WSyslog.mjs:21-27`(快取)、:280(首次 `WSyslog()` 時呼叫) | 已套 |
-| R5 | `toolg/gDistRollup.mjs` 之 external 與 globals(`'pino'`);`src/WSyslog.mjs:256-258`(瀏覽器版 pino 同步拋) | 已套 |
+| R3 | `src/WSyslog.mjs:23`(`getFpFormatter` 函式內,唯一一處);`src/resolveFormatter.mjs` 不讀 `import.meta` | 已套 |
+| R4 | `src/resolveFormatter.mjs`(a)~(d);`src/WSyslog.mjs:20-26`(快取)、:279(首次 `WSyslog()` 時呼叫) | 已套 |
+| R5 | `toolg/gDistRollup.mjs` 之 external 與 globals(`'pino'`);`src/WSyslog.mjs:255-257`(瀏覽器版 pino 同步拋) | 已套 |
 | R6 | `src/WSyslog.mjs` options(名稱與語意不變,`fdLog` 改傳絕對路徑仍為字串);事件名 `wsyslogFormatterError`(`src/WSyslog.mjs`、`src/formatter.mjs` 各一處) | 已套 |
 | R7 | `test/tools/kit.mjs` 之 `buildPkg`(副本 + spawn 執行 `toolg/gDistRollup.mjs`)、`test/unit-bundle.test.mjs` | 已套 |
-| R8 | 規則一 `src/WSyslog.mjs:274-277`;規則二 `src/formatter.mjs:97-107`(切檔重建、內層 error 監聽)、:22-45(回報);規則三 `src/WSyslog.mjs:311-337`(監聽與轉發;`emitWriteError` :314-321 為唯一轉發點,事件名 `writeError`)、:540-542(dead 後不寫);規則四 `src/WSyslog.mjs:340-343`、:426-435(close 後隔一個 setImmediate 才移除)(run04 行號) | 已套 |
+| R8 | 規則一 `src/WSyslog.mjs:273-276`;規則二 `src/formatter.mjs:97-107`(切檔重建、內層 error 監聽)、:22-45(回報);規則三 `src/WSyslog.mjs:310-336`(監聽與轉發;`emitWriteError` :313-320 為唯一轉發點,事件名 `writeError`)、:539-541(dead 後不寫);規則四 `src/WSyslog.mjs:339-342`、:425-434(close 後隔一個 setImmediate 才移除)(run04 行號) | 已套 |
 | R9 | `src/WSyslog.mjs` clear(盤點 `.flush(` 0 筆) | 已套 |
-| R10 | `src/WSyslog.mjs:309` | 已套 |
-| R11 | `src/WSyslog.mjs:442`(terminate 時 R8 之監聽仍在) | 已套 |
-| R12 | `src/WSyslog.mjs:260-267`(timeZone)、:274-277(fdLog) | 已套 |
-| R13 | `src/WSyslog.mjs:296` | 已套 |
-| R14 | `src/WSyslog.mjs:35-43`(`isFolder`)、:275、:353(盤點 `fsIsFolder` 0 筆) | 已套 |
+| R10 | `src/WSyslog.mjs:308` | 已套 |
+| R11 | `src/WSyslog.mjs:441`(terminate 時 R8 之監聽仍在) | 已套 |
+| R12 | `src/WSyslog.mjs:259-266`(timeZone)、:273-276(fdLog) | 已套 |
+| R13 | `src/WSyslog.mjs:295` | 已套 |
+| R14 | `src/WSyslog.mjs:34-42`(`isFolder`)、:274、:352(盤點 `fsIsFolder` 0 筆) | 已套 |
 | R15 | `src/formatter.mjs:137`(另 :96 切檔時不 end 已毀損之串流) | 已套 |
 | R16 | `package.json` | 已套(無 `exports`) |
-| R17 | `src/WSyslog.mjs:271`(`fdLogAbs`)、:274、:275、:300(formatter options)、:351-382(cleanLogs 讀刪以 fdLogAbs,事件 fp 以原 fdLog) | 已套 |
-| R18 | `src/WSyslog.mjs:219`、:224;`src/formatter.mjs:54`、:59 | 刻意不收斂(兩處值相同) |
-| R19 | `src/WSyslog.mjs:316`(`writeError`)、:372(`'delete'`)、:535(等級事件,`wrap` 經 :546-551 套六等級);文件站點 `src/WSyslog.mjs:174`(JSDoc)、`README.md:59-65`〈Errors〉;盤點 `emit('error'` 0 筆(2026-10-14 run04 重跑) | 已套 |
-| R20 | 首次清理 `src/WSyslog.mjs:388-391`(唯一一處 `setImmediate` 排程,其內 :390 為 src 唯一之 `cleanLogs()` 呼叫);每小時 :394-396;`stopAutoClean` :400-406(`clearImmediate` 與 `clearInterval` 只在此);clear 開頭 :416 呼叫一次;fin 內已無 `clearInterval`;文件站點 `src/WSyslog.mjs:174`、`README.md:103`〈Notes〉 | 已套 |
-| R21 | `src/WSyslog.mjs:174`(JSDoc,clear 進行中/完成後)、:409-410(clear 之註解);`README.md:54`〈Usage〉 | 已套 |
-| R22 | `src/WSyslog.mjs:196`(JSDoc 範例)、`README.md:38`、`g.mjs:20`、`test/unit-basic.test.mjs:21`、`test/unit-clear.test.mjs:80`(2026-11-26 盤點 5 處,皆 `{ levelLimit: 1 }`) | 已套 |
-| R23 | `src/WSyslog.mjs:46-158`(`STATS_*` 常數、`cutText`、`toText`、`maskText`、`pickEventMsg`、`snapIgnoreEvents`);:242-253(兩個 opt 鍵之 `getOptReader` 讀取);:472-521(`resetStats`、`recordStats`、`getStats`);:533(`wrap` 內先於 `ev.emit` 呼叫);:554-555(`ev.getStats`、`ev.resetStats`);文件站點 JSDoc :170-174、:188-193、`README.md`〈Run statistics〉 | 已套 |
+| R17 | `src/WSyslog.mjs:270`(`fdLogAbs`)、:273、:274、:299(formatter options)、:350-381(cleanLogs 讀刪以 fdLogAbs,事件 fp 以原 fdLog) | 已套 |
+| R18 | `src/WSyslog.mjs:218`、:223;`src/formatter.mjs:54`、:59 | 刻意不收斂(兩處值相同) |
+| R19 | `src/WSyslog.mjs:315`(`writeError`)、:371(`'delete'`)、:534(等級事件,`wrap` 經 :545-550 套六等級);文件站點 `src/WSyslog.mjs:173`(JSDoc)、`README.md:59-65`〈Errors〉;盤點 `emit('error'` 0 筆(2026-10-14 run04 重跑) | 已套 |
+| R20 | 首次清理 `src/WSyslog.mjs:387-390`(唯一一處 `setImmediate` 排程,其內 :389 為 src 唯一之 `cleanLogs()` 呼叫);每小時 :393-395;`stopAutoClean` :399-405(`clearImmediate` 與 `clearInterval` 只在此);clear 開頭 :415 呼叫一次;fin 內已無 `clearInterval`;文件站點 `src/WSyslog.mjs:173`、`README.md:103`〈Notes〉 | 已套 |
+| R21 | `src/WSyslog.mjs:173`(JSDoc,clear 進行中/完成後)、:408-409(clear 之註解);`README.md:54`〈Usage〉 | 已套 |
+| R22 | `src/WSyslog.mjs:195`(JSDoc 範例)、`README.md:38`、`g.mjs:20`、`test/unit-basic.test.mjs:21`、`test/unit-clear.test.mjs:80`(2026-11-26 盤點 5 處,皆 `{ levelLimit: 1 }`) | 已套 |
+| R23 | `src/WSyslog.mjs:45-157`(`STATS_*` 常數、`cutText`、`toText`、`maskText`、`pickEventMsg`、`snapIgnoreEvents`);:241-252(兩個 opt 鍵之 `getOptReader` 讀取);:471-520(`resetStats`、`recordStats`、`getStats`);:532(`wrap` 內先於 `ev.emit` 呼叫);:553-554(`ev.getStats`、`ev.resetStats`);文件站點 JSDoc :169-173、:187-192、`README.md`〈Run statistics〉 | 已套 |
 
 ## 三之一、測試對照(`npm test`:`mocha --parallel "test/*.test.mjs" --timeout 180000`)
 
@@ -241,7 +241,7 @@
 | `test/unit-fdLog.test.mjs` | R8(不可建立、被刪重建、換成檔案、`writeError` 事件、無人監聽)、R12、R14、R15、R17、R19(失敗不觸發 `'error'`、各等級方法只觸發同名事件) | 8 |
 | `test/unit-lifecycle.test.mjs` | R9、R10、R11、R12 | 6 |
 | `test/unit-pathchars.test.mjs` | R13 | 4 |
-| `test/unit-stats.test.mjs` | R23(計數、依 event、最近則與輪替、statsKeep 與 statsIgnoreEvents 之有效值/無效值/邊界/debug 警告/快照、30 種呼叫形式與 log 檔逐案比對、遮罩與截斷與邊界、有界、快照、resetStats、不改變寫出與事件、統計先於 emit、統計內部失敗隔離、clear 後、dist 載入) | 26 |
+| `test/unit-stats.test.mjs` | R23(計數、依 event、最近則與輪替、statsKeep 與 statsIgnoreEvents 之有效值/無效值/邊界/debug 警告/快照、opt 須為一般物件且只讀自有屬性(V4)、讀取拋錯之警告與每鍵只取一次(V11、K9)、30 種呼叫形式與 log 檔逐案比對、遮罩與截斷與邊界、有界、快照、resetStats、不改變寫出與事件、統計先於 emit、統計內部失敗隔離、clear 後、dist 載入) | 28 |
 
 共用工具:`test/tools/kit.mjs`(不帶 `.test.`,不被 mocha 收集);暫存一律 `test/_tmp/<案名>/`,各檔 `after` 清除。
 
