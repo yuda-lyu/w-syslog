@@ -54,8 +54,24 @@ console.log(jj)
 - Do not call any log method after calling `clear()`: a call made while `clear()` is still pending is not written and emits `writeError`, and a call made after `clear()` has resolved makes the host process throw.
 - Every logger instance should be cleared; an instance discarded without `clear()` keeps its worker.
 
+## Options
+`WSyslog(opt)` reads its options with wsemi `getOptReader`: `opt` must be a plain object (its prototype is `Object.prototype` or `null`), only its own properties are read (keys inherited through the prototype chain are ignored), and each key is read once. `undefined` and `null` mean not given.
+
+| Key | Meaning | Given but invalid |
+|---|---|---|
+| `fdLog` | Folder the log files are written to, and where old files are deleted. Default `'./_logs'`. | Throws (it is a write and delete target): not a string, an empty string, or a string containing NUL. |
+| `timeZone` | IANA time zone (for example `'Asia/Taipei'`, `'UTC'`) that decides the file cut boundaries and file names. Default: the system time zone. | Throws (it decides which file a record lands in): not a string, an empty string, or a name `Intl.DateTimeFormat` does not accept. |
+| `numKeep` | Number of newest log files the automatic cleanup keeps. Default 365 for `'day'`, 365 * 24 for `'hr'`. | Throws (it decides when files are deleted): not a positive integer. A decimal integer string such as `'30'` is converted. `0`, negative numbers, decimals, `Infinity`, `'0x10'`, integers beyond the safe range are invalid. |
+| `interval` | `'day'` or `'hr'`. Default `'day'`. | Treated as not given: `'day'` is used. |
+| `statsKeep`, `statsIgnoreEvents` | See Run statistics. | Treated as not given: the defaults are used. |
+| `debug`, `funLog` | With `debug: true`, a warning (through `funLog`, else `console.warn`) is written when `interval`, `statsKeep` or `statsIgnoreEvents` is invalid and the default is used. A warning never contains the given value. | |
+
+`log.clear(opt)` reads `opt.timeLimit` the same way: an integer from 1 to 2147483647 (milliseconds; a decimal integer string is converted). Anything else (0, a negative number, a decimal, a larger number, `Infinity`, `'0x10'`, a non-number), an `opt` that is not a plain object, or a key whose reading throws counts as not given, and the default 60000 is used; `opt.debug` and `opt.funLog` work as above.
+
+Because `fdLog`, `timeZone` and `numKeep` are read strictly, an `opt` that is not a plain object (an array, a string, a class instance, a `Map`, a revoked proxy, ...) makes `WSyslog()` throw. These checks run before anything is created, started or deleted, in the order `fdLog`, `timeZone`, `numKeep`, and before any warning.
+
 ## Errors
-- `WSyslog()` throws synchronously when `fdLog` can not be created, `timeZone` is not a valid IANA time zone, the transport target `w-syslog/src/formatter.mjs` can not be resolved, or pino has been bundled as its browser build.
+- `WSyslog()` throws synchronously when `opt` is given but is not a plain object, when `fdLog`, `timeZone` or `numKeep` is given but invalid, when `fdLog` can not be created, when the transport target `w-syslog/src/formatter.mjs` can not be resolved, or when pino has been bundled as its browser build. The messages for invalid options are fixed texts that never contain the given value: `invalid opt: must be a readable object`, `invalid opt.fdLog: must be a non-empty string`, `invalid opt.fdLog: must not contain a NUL character`, `invalid opt.timeZone: must be an IANA time zone name on this runtime, e.g. 'Asia/Taipei'`, `invalid opt.numKeep: must be a positive integer`. When `fdLog` can not be created, the message is `w-syslog: can not create fdLog (code <system error code>)`, for example `(code ENOTDIR)`, or `(exists and is not a folder)` when the path already exists and is not a folder; it never contains the path.
 - Write failures (for example the log file can not be opened) and transport errors do not terminate the host process. They are written to stderr and emitted as a `writeError` event whose payload is an `Error` object. Listening is optional.
 - The `'error'` event, like the other level events (`fatal`, `warn`, `info`, `debug`, `trace`), is only fired by calling the method of the same name, and its payload is `{ args }`; it never carries write failures.
 ```alias
@@ -63,7 +79,7 @@ log.on('writeError', (err) => {
     //write failure or transport error, err is an Error object
 })
 ```
-- If `clear()` times out (`timeLimit`, default 60000 ms), the worker is terminated, logs not yet written may be lost, and a notice is written to stderr.
+- If `clear()` times out (`opt.timeLimit`, default 60000 ms, see Options), the worker is terminated, logs not yet written may be lost, and a notice is written to stderr.
 
 ## Run statistics
 `log.getStats()` returns a snapshot of what has been logged since the logger was created or since the last `log.resetStats()`, so a batch program can tell at the end of a round whether anything went wrong and why, without wrapping the logger. The statistics live in memory only, are independent of the log files, and do not change what is written or which events are emitted. They are still available after `clear()`.
@@ -91,7 +107,7 @@ if (st.errorCount > 0) {
 - `errorByEvent` is keyed by the `event` field of the logged object (an empty string when there is none). At most 100 distinct events are kept, the rest are added up under `'(other)'`.
 - `recent` keeps the last `opt.statsKeep` (integer 0 to 1000, default 3) `fatal`/`error` records as `{ level, event, msg, time }`. `msg` is the string pino writes as `msg` (the second argument if given, else the `msg` field, else the message of the `err` field; an `Error` as first argument gives its message), converted to a string; the printf-style interpolation of pino (`%s`) is not applied. `event` and `msg` are passed through wsemi `maskDiagText` (credentials such as URL user info, `password=`, `token:` and Bearer values only) and then cut to 100 and 200 characters, with `...` at the cut. The log files themselves are not masked.
 - `opt.statsKeep` and `opt.statsIgnoreEvents`: a value that is not as expected (for example a negative number, or an array containing a non-string) is treated as not given and the default is used; a bad element makes the whole `statsIgnoreEvents` count as not given, so no failure is hidden. Pass `debug: true` (and optionally `funLog`) to get a warning that never contains the given value.
-- These two keys, `debug` and `funLog` are read with wsemi `getOptReader`: only when `opt` is a plain object (its prototype is `Object.prototype` or `null`), only as its own properties, and each key once. Keys inherited from a prototype, or given on an `opt` that is not a plain object (a class instance, for example), are treated as not given. A key whose reading throws (a throwing getter) is treated as not given too, and with `debug: true` it is warned like an unexpected value.
+- These two keys, `debug` and `funLog` follow the reading rules in Options (plain object only, own properties only, each key once). A key whose reading throws (a throwing getter) is treated as not given too, and with `debug: true` it is warned like an unexpected value.
 - `getStats()` returns a new object on every call, so it can be modified or serialized (for example into a state file) without affecting the logger. The object passed to a log method is read once more by the statistics (`event`, `msg`, `err.message`), so an accessor property is read one extra time.
 
 ## Bundling
@@ -104,3 +120,14 @@ if (st.errorCount > 0) {
 - Old log files beyond `numKeep` are deleted, each with a `'delete'` event (payload `{ fp, fn }`), first on the next event loop turn after `WSyslog()` returns and then every hour, so a listener attached right after creation also receives the first deletions. Calling `clear()` stops the automatic cleanup; if it is called before the first cleanup has run, that cleanup is skipped. Calling `log.cleanLogs()` runs a cleanup at any time.
 - `fdLog` is resolved to an absolute path when the logger is created, so a later `process.chdir()` does not affect it.
 - If `fdLog` is a symlink or junction, `cleanLogs` follows it and deletes old files according to `numKeep`.
+
+## Breaking changes
+Next release. Inputs that used to be accepted silently are now rejected or read differently; valid inputs behave as before (compared old against new over a corpus of 58 valid option sets: the output trees, the files left after a cleanup and the `'delete'` events are identical).
+- `opt.fdLog` given but not a non-empty string without NUL (a number, an object, `''`, a string containing NUL, ...) now throws (`invalid opt.fdLog: ...`) instead of falling back to `'./_logs'`. `fdLog` is a write and delete target, so a wrong value is no longer redirected to the default folder.
+- `opt.timeZone` given but not a valid IANA time zone name (a number, `''`, ...) now throws instead of using the system time zone. A name `Intl.DateTimeFormat` rejects already threw; its message changed from `w-syslog: invalid timeZone[<value>]` to the fixed text above, which does not contain the value.
+- `opt.numKeep` given but not a positive integer now throws (`invalid opt.numKeep: must be a positive integer`) instead of falling back to 365 or 365 * 24. This includes `0`, negative numbers, decimals, `'abc'`, and values that used to be accepted by accident: `Infinity` (it meant "never delete"; pass a large integer instead), `'0x10'` and other non-decimal strings, integers beyond the safe range.
+- An `opt` that is given but not a plain object (an array, a string, a number, a function, a class instance, a `Map`, a revoked proxy, an object whose prototype is another object) now makes `WSyslog()` throw `invalid opt: must be a readable object`. Pass an object literal or `Object.create(null)`.
+- Keys inherited through the prototype chain are no longer read, in `WSyslog()` and in `log.clear()`.
+- `log.clear(opt)`: `opt.timeLimit` that is `Infinity`, `'0x10'`, or larger than 2147483647 used to reach `setTimeout` (a delay beyond 2147483647 ms becomes 1 ms, so the worker was terminated at once); it now counts as not given and the default 60000 is used. A `timeLimit` that is 0, a negative number or a decimal already used the default.
+- `opt.interval` given but not `'day'` or `'hr'` still falls back to `'day'`; with `debug: true` it now also warns.
+- The message thrown when `fdLog` can not be created no longer contains the path: it changed from `w-syslog: can not create fdLog[<path>]` to `w-syslog: can not create fdLog (code <system error code>)` (or `(exists and is not a folder)` when the path exists and is not a folder). Code that matched the old text should match the prefix `w-syslog: can not create fdLog` instead.

@@ -91,12 +91,13 @@ describe('WSyslog lifecycle', function() {
         assert.ok(r.stderr.includes('w-syslog clear: timeout'), r.stderr)
     })
 
-    it('R12: timeZone無效時WSyslog()同步拋錯', function() {
+    it('R12、R24: timeZone無效時WSyslog()同步拋錯, 訊息為V19固定訊息且不含輸入值', function() {
         for (let timeZone of ['Asia/Taipe', 'UTC+8']) {
             assert.throws(() => {
                 WSyslog({ fdLog: path.join(fdRoot, 'tz'), timeZone })
             }, (err) => {
-                assert.ok(err.message.includes(timeZone), err.message)
+                //兩個不同之輸入得同一固定訊息, 即訊息不含輸入值(V20; 固定訊息之範例'Asia/Taipei'含'Asia/Taipe'為子字串, 故不以includes判定)
+                assert.strict.equal(err.message, `invalid opt.timeZone: must be an IANA time zone name on this runtime, e.g. 'Asia/Taipei'`)
                 return true
             })
         }

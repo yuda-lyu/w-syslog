@@ -81,6 +81,49 @@ describe('WSyslog fdLog', function() {
         })
     })
 
+    it('R8、R24(V20): fdLog不可建立(位於檔案之下)之訊息為固定詞彙加系統錯誤碼, 不回顯路徑(絕對與相對寫法、不同路徑得同一訊息)', function() {
+        let fpFile = path.join(fdRoot, 'SECRET-SEG-file')
+        fs.writeFileSync(fpFile, '')
+        //預期之系統錯誤碼以同一路徑直接建立資料夾取得(不寫死平台之碼)
+        let fdBad = path.join(fpFile, 'SECRET-SEG-sub')
+        let code = ''
+        try {
+            fs.mkdirSync(fdBad, { recursive: true })
+        }
+        catch (err) {
+            code = err.code
+        }
+        assert.ok(/^[A-Z][A-Z0-9_]*$/.test(code), `前提: 直接建立須失敗並帶字串code, 實得[${code}]`)
+        let want = `w-syslog: can not create fdLog (code ${code})`
+        let fpFile2 = path.join(fdRoot, 'SECRET-SEG-file2')
+        fs.writeFileSync(fpFile2, '')
+        for (let fdLog of [fdBad, path.relative(process.cwd(), fdBad), path.join(fpFile2, 'other', 'SECRET-SEG-deep')]) {
+            let msg = ''
+            try {
+                WSyslog({ fdLog })
+            }
+            catch (err) {
+                msg = err.message
+            }
+            assert.strict.equal(msg, want, '訊息須為固定詞彙加系統錯誤碼')
+            assert.ok(!msg.includes('SECRET') && !msg.includes(path.basename(fdRoot)), '訊息不得含路徑')
+        }
+    })
+
+    it('R8、R24(V20): fdLog為已存在之檔案(非資料夾)時, 訊息為固定詞彙(exists and is not a folder), 不回顯路徑', function() {
+        let fpFile = path.join(fdRoot, 'SECRET-SEG-exists')
+        fs.writeFileSync(fpFile, '')
+        let msg = ''
+        try {
+            WSyslog({ fdLog: fpFile })
+        }
+        catch (err) {
+            msg = err.message
+        }
+        assert.strict.equal(msg, 'w-syslog: can not create fdLog (exists and is not a folder)')
+        assert.ok(!msg.includes('SECRET') && !msg.includes(path.basename(fdRoot)), '訊息不得含路徑')
+    })
+
     it('R8: 執行中資料夾被刪後跨切檔邊界, 自動重建資料夾且新筆落地, 無未捕捉例外', async function() {
         let fdLog = path.join(fdRoot, 'gone')
         let stream = await formatter({ fdLog, interval: 'day', timeZone: 'UTC' })

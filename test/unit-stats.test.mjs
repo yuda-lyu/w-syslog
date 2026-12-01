@@ -235,27 +235,24 @@ describe('WSyslog 本輪統計(getStats、resetStats)', function() {
         getOptReader.resetWarned()
     })
 
-    it('R23(V4): opt須為一般物件且只讀自有屬性; 原型非Object.prototype或null之opt, 其statsKeep、statsIgnoreEvents、debug(自有或繼承)皆不讀而取預設且不警告; 原型為null之opt為一般物件而照讀', function() {
+    it('R23(V4)、R24: opt須為一般物件且只讀自有屬性; 原型非Object.prototype或null之opt(自有或繼承之statsKeep、statsIgnoreEvents、debug)因WSyslog讀嚴格鍵而同步拋錯、不警告、不建立fdLog; 原型為null之opt為一般物件而照讀', function() {
         getOptReader.resetWarned()
         let got = []
         let funLog = (msg, info) => got.push({ msg, info })
 
-        //繼承之鍵: opt之原型為另一物件(非一般物件), 原型上之statsKeep、statsIgnoreEvents、debug皆不讀; fdLog等既有鍵仍以lodash get讀取(規則帳本R23規則六), 故放為自有屬性使寫入落於本案資料夾
+        //opt之原型為另一物件(非一般物件): 鍵在原型上(繼承)或為自有皆然; WSyslog讀嚴格鍵fdLog(規則帳本R24)故拋錯(V4丙), 先於建立fdLog
+        //一般物件之繼承之鍵(Object.prototype上之statsKeep、statsIgnoreEvents、debug、funLog)不讀, 見test/unit-opt.test.mjs之繼承案
         let o1 = Object.create({ statsKeep: 1, statsIgnoreEvents: ['e'], debug: true, funLog })
         Object.assign(o1, { fdLog: path.join(fdRoot, 'v4-inherit'), interval: 'day', timeZone: 'UTC' })
-        let log1 = mkRaw(o1)
-        errs(log1, 5)
-        assert.strict.deepEqual(log1.getStats().recent.map((r) => r.msg), ['m3', 'm4', 'm5'], '原型上之statsKeep不讀, 取預設3')
-        assert.strict.equal(log1.getStats().errorCount, 5, '原型上之statsIgnoreEvents不讀, event e仍計入errorCount')
-
-        //自有之鍵但opt非一般物件(原型為另一物件): 一般之鍵全部視為未給
         let o2 = Object.create({})
         Object.assign(o2, { fdLog: path.join(fdRoot, 'v4-nonplain'), interval: 'day', timeZone: 'UTC', statsKeep: 1, statsIgnoreEvents: ['e'], debug: true, funLog })
-        let log2 = mkRaw(o2)
-        errs(log2, 5)
-        assert.strict.deepEqual(log2.getStats().recent.map((r) => r.msg), ['m3', 'm4', 'm5'], '非一般物件之opt, statsKeep視為未給')
-        assert.strict.equal(log2.getStats().errorCount, 5, '非一般物件之opt, statsIgnoreEvents視為未給')
-        assert.strict.deepEqual(got, [], 'opt非一般物件時debug亦讀不到, 不警告')
+        for (let o of [o1, o2]) {
+            assert.throws(() => {
+                mkRaw(o)
+            }, (err) => err.message === 'invalid opt: must be a readable object')
+            assert.ok(!fs.existsSync(o.fdLog), '拒收者不建立fdLog')
+        }
+        assert.strict.deepEqual(got, [], 'opt非一般物件時debug讀不到, 不警告')
 
         //原型為null之物件為一般物件: 自有之鍵照讀
         let o3 = Object.assign(Object.create(null), { fdLog: path.join(fdRoot, 'v4-nullproto'), interval: 'day', timeZone: 'UTC', statsKeep: 1, statsIgnoreEvents: ['x'] })

@@ -83,6 +83,23 @@
 - **`rd.int` 換掉 `Number(rd(…, iseint…))` 為等價改寫**:`iseint` 有效之值 `cint` 與 `Number` 結果相同(`-0` 正規化為 `0`);「改回不轉換之 `rd`」之變異存活,因 `statsKeep` 只用於與數字之關係比較(隨機對拍 20 萬筆差異 0),同 sw740 之 M22。
 - 寫測試前先讀本檔(二之六已記單行存取器之 brace-style,本輪仍重犯一次,由 eslint 攔下)。
 
+## 二之八、sl795(2026-12-02)之教訓:其餘 opt 鍵改經 `getOptReader`(R24)
+
+- **嚴格鍵之 `rd.strict` 對非一般物件之 opt 一律拋,不論該鍵有無給**(wsemi `getOptReader` 規則 5):讀 `fdLog` 即使 `WSyslog(opt)` 之 opt 為類別實例、陣列、字串、Map 皆拒收(`invalid opt: must be a readable object`),故 sl789 之 V4 案(原型為他物件之 opt 照讀)須改為拒收案;「繼承之鍵不讀」改在子程序暫置 `Object.prototype` 之鍵、呼叫後立即移除來驗(一般物件之繼承只能來自 `Object.prototype`)。
+- **會把預設 `./_logs` 寫進工作目錄之案(fdLog 無效、opt 非物件、全未給)一律子程序、以夾具資料夾為 cwd**:修前版不拋錯而照寫預設夾,在 mocha 之 cwd(repo 根)會汙染版控外之 `_logs`;子程序內逐案記錄工作目錄新增之項目後刪除,使各案獨立。子程序須自行結束(`killed` 為 false),可同時證明拒收後未留 worker 或計時器。
+- **「不回顯輸入值」不可用 `includes(輸入)` 斷言**:固定訊息之範例 `'Asia/Taipei'` 含輸入 `'Asia/Taipe'` 為子字串;改以兩個不同輸入得同一固定訊息、並以含 `SECRET` 字樣之輸入驗無字樣。
+- **`ispint` 與 `iseint` 於邊角不同**:`ispint(Infinity)`、`ispint('0x10')`、`ispint(2**53)` 為真(依數學定義),`cint(Infinity)` 為 `Number.MAX_VALUE`——舊 `numKeep: Infinity` 實為「永不刪」;`iseint` 皆為假。`setTimeout` 之延遲逾 2147483647 時 Node 改為 1 毫秒(`TimeoutOverflowWarning`),舊 `clear({ timeLimit: Infinity | 3e9 })` 使逾時分支立即終結 worker。改讀法時先以兩判斷函數對邊角值並列實測,再定嚴格或寬鬆。
+- **鍵之分類看「改用預設會不會使輸出靜默錯位」**:`timeZone` 改用系統時區使紀錄落入另一時區之檔(錯位,嚴格);`interval` 改用 `'day'` 只使分檔變粗、檔名仍反映實際粒度(寬鬆);`numKeep` 決定刪檔時機(嚴格,同批 tweqmp `timeToleranceRemove`);`clear` 之 `timeLimit` 預設較寬、不損資料(寬鬆)。逐鍵表在帳本 R24。
+- **`timeLimit` 之逾時案之耗時**:規則帳本 K9 指 `timeLimit` 極短且 worker 未 READY 時 `flushSync` 可阻塞主緒至多 10 秒;本輪 `clearTl.mjs` 子程序含 3 個有效之 1 毫秒案,修前版鏡像根跑 `--grep R24` 之 3 檔全程 23 秒、新版約 17 秒,未見 10 秒阻塞,但子程序時限仍給 170 秒以防之。
+- **L3 對拍之輸出比對勿比位元組數**:寫出之 log 列含 pid 與時間,pid 之位數隨行程而異,逐位元組比對使 58 案全判不同(工具缺陷,非行為差異);改比各列之 `level/event/msg`,預置之舊檔仍比位元組數。連跑兩次須先為 0 差異,再以「多寫一檔」「多刪一檔」「改一個數字」驗工具(皆須 >0)。
+- **變異腳本之成本**:17 項約 4.5 分鐘(單一 `--lock` 內逐項跑 `--grep R24` 之 3 檔、每項約 15~20 秒);腳本以副本根為 cwd、錨點須恰出現 1 次、跑完刪除副本根。M7(`numKeep` 不經 `cint`)為等價——`numKeep` 只用於 `files.length - numKeep`,JS 算術對數字字串與 `cint` 同為 ToNumber(隨機對拍見 state)。
+
+## 二之九、sl795b(2026-12-02)之教訓:`fdLog` 不可建立之訊息不帶路徑
+
+- **wsemi `fsCreateFolder` 之失敗形狀**(實探,1.9.93):路徑位於檔案之下 → `{ error: Error }`,其 `message` 為固定詞彙 `operation failed (code ENOTDIR)`、`code` 為字串;路徑已存在而為檔案 → `{ error: '字串' }`(無 code);成功 → `{ success }`。連結(junction/symlink)已存在時 `fsIsFolderCore` 以 lstat 判為非資料夾而回 error 字串,但本庫以 `statSync` 之 `isFolder` 為準(R14),故**不可只看 `error` 是否存在**,仍須先看 `isFolder`,再以 `error.code` 組訊息。
+- **預期之錯誤碼在測試內以同一路徑直接 `fs.mkdirSync` 取得,不寫死平台之碼**(本機與 POSIX 皆為 `ENOTDIR`,但以實取為準);不回顯之斷言用含 `SECRET` 字樣之路徑段、並以三種路徑寫法(絕對、相對、更深)得同一訊息驗證。
+- 錯誤碼之格式守門(`^[A-Z][A-Z0-9_]{0,63}$`)為防禦性分支:Node 之 134 個 `os.constants.errno` 名稱皆符合(最長 22),故「不驗格式」之變異存活為等價;守門之意在不讓非 Node 來源之 `code` 帶入訊息。
+
 ## 三、探測與工具
 
 - 可重用之探測工具(皆在 `./tmp/probe/`,審計後保留供實作驗收;路徑以 `tmp/pkg/<變體>/` 為套件來源):`build.mjs`(rollupFile 建任意 src)、`matrix.mjs`(使用方式 × 變體)、`matrix2.mjs`(使用方式 12 × 結束方式 3 × cwd/fdLog 3)、`exitpaths.mjs`(結束路徑 × 筆數)、`parity.mjs`(src/bundle/dist 功能對照)、`bad-fdlog.mjs`、`folder-gone*.mjs`;驗證腳本在 `./tmp/validate/`(`check-entities.mjs`、`hist-dist-all.mjs`、`rerun-claims.sh`)。

@@ -7,6 +7,8 @@
 - 修訂:2026-10-14 run04,依主控複審 run03 之裁示,新增 R20(首次清理延後到 `WSyslog()` 回傳後、`clear()` 呼叫即停止自動清理)與 R21(clear 後呼叫 log 方法之兩個時段須於文件區分)。
 - 修訂:2026-11-02 sys267,依 dspec〈自有套件之發布與建置腳本〉:撤除 `toolg/distRollupOpt.mjs`(選項寫回 `toolg/gDistRollup.mjs`),R7 由「共用設定」改為「測試以副本執行發布之建置腳本」;本檔不再立 toolg 寫法之規則,`toolg/` 依該 dspec。
 - 修訂:2026-11-30 sw740,依使用端提議(Gitea #244)新增 R23(本輪統計 `getStats()`、`resetStats()` 與 `opt.statsKeep`、`opt.statsIgnoreEvents`);因 `src/WSyslog.mjs` 新增統計碼而位移,§三站點表之 `src/WSyslog.mjs` 行號已逐列重核。
+- 修訂:2026-12-02 sl795(第 795 項,承 sl789 需裁示),依 dspec〈輸入參數之檢測機制〉(V4 丙、K3 與其例外、第 660 行〈寫入或刪除目標之路徑 opt 比照〉)新增 R24(`fdLog`、`timeZone`、`numKeep`、`interval` 與 `clear` 之 `timeLimit` 改經 wsemi `getOptReader`;前三者為嚴格鍵,給了而無效即同步拋錯);R12、R18、R23 規則六、§三、§三之一、§四、§五隨之同步;`src/WSyslog.mjs` 因而位移,§三站點表行號已逐列重核。
+- 修訂:2026-12-02 sl795b,依主控裁定:`fdLog` 不可建立之訊息改為固定詞彙加系統錯誤碼、不帶路徑(R8 規則一、R24 規則五;`src/WSyslog.mjs` 新增 `msgCreateFail`,其後行號 +17/+18,§三逐列重核),移除 K14;`interval` 維持一般鍵(R24 規則一)。
 - 盤點指令一律用 `git grep`(本機無 `rg` 執行檔);站點狀態:**已套 / 未套 / 刻意不套**(附理由)。
 - 類別:**本套件在每一種使用方式下都能載入並正確寫出 log**(ESM 匯入 src、CJS `require` main、ESM 以套件名匯入、被下游以 w-package-tools rollupFile 打包),含 transport 目標檔解析、log 資料夾、`clear()`、行程結束之寫出、失敗時之表現。
 
@@ -80,7 +82,7 @@
 
 ### R8 log 資料夾與寫檔失敗之政策(D-3 (c))
 
-- 規則一:fdLog 於 `WSyslog()` 同步建立並驗證為資料夾(跟隨連結,R14),不成立即同步拋錯。
+- 規則一:fdLog 於 `WSyslog()` 同步建立並驗證為資料夾(跟隨連結,R14),不成立即同步拋錯;訊息為固定詞彙加系統錯誤碼、不帶路徑(2026-12-02 sl795b 起;原 `w-syslog: can not create fdLog[<fdLog>]` 回顯路徑,違 dspec V20):`w-syslog: can not create fdLog (code ENOTDIR)`(碼取自 `fsCreateFolder` 回傳之 `error.code`,限大寫字母、數字、底線),路徑已存在而非資料夾者 `… (exists and is not a folder)`,其餘無括號尾註。
 - 規則二:formatter 切檔前確保資料夾存在;內層 `fs.WriteStream` 之 `'error'` 必有監聽——寫 stderr,並經 thread-stream 之 `{ code: 'EVENT' }` 協定(`thread-stream/README.md`〈Emit events〉)回報主緒;寫入回呼不把內層錯誤轉給外層 Writable(以免外層被 destroy、worker 隨之結束)。
 - 規則三:**寫檔失敗不殺宿主**——主緒 transport 為唯一匯流點(formatter 外層 Writable 之錯誤會被 thread-stream worker 升級為主緒 `'error'`,`thread-stream/lib/worker.js:172-183`);主緒對 transport 之 `'error'` 與 formatter 回報事件皆有監聽,轉發為 `ev` 之 **`writeError`** 事件(payload 為 `Error`;eventemitter3 無人監聽時不拋)並寫 stderr;**不得轉發為 `'error'`**(`'error'` 為呼叫 `log.error()` 之等級事件,見 R19);transport 一旦致命出錯即停止再寫入 pino(避免每筆皆報錯)。(run02 曾轉發為 `'error'`,run03 依主控裁示改名;新行為未發布,非破壞性變更。)
 - 規則四:**clear 完成後(transport `'close'` 之後)移除主緒之上述監聽**,使「clear 後再寫」維持殺宿主(屬誤用;`test/unit-clear.test.mjs` 之既有斷言)。
@@ -109,9 +111,9 @@
 
 ### R12 可在主緒同步驗證之輸入一律於 `WSyslog()` 同步驗證
 
-- 成員:timeZone(以 `new Intl.DateTimeFormat('en-US', { timeZone })` 驗證,dayjs tz 外掛同依 Intl)、fdLog 可建立(R8 規則一)、pino 為 node 版(R5)、formatter 可解析(R4)。
+- 成員:timeZone(以 `Intl.DateTimeFormat('en-US', { timeZone })` 驗證,dayjs tz 外掛同依 Intl;2026-12-02 起由 `isTimeZone` 於 `rd.strict` 讀取時驗證,訊息改為 R24 之 V19 固定訊息、不帶輸入值)、fdLog 可建立(R8 規則一)、pino 為 node 版(R5)、formatter 可解析(R4)。
 - 理由:無效 timeZone 原於 worker 內 RangeError 而殺宿主。
-- 測試:`test/unit-lifecycle.test.mjs`「無效 timeZone 同步拋」、`test/unit-fdLog.test.mjs`「fdLog 不可建立同步拋」。
+- 測試:`test/unit-lifecycle.test.mjs`「R12、R24: timeZone 無效時 WSyslog() 同步拋錯」、`test/unit-fdLog.test.mjs`「fdLog 不可建立同步拋」、`test/unit-opt.test.mjs`(timeZone 各種無效值)。
 
 ### R13 transport target 一律傳 file URL
 
@@ -146,8 +148,9 @@
 
 ### R18 fdLog 預設值與 interval 驗證於主緒與 formatter 兩處手寫,改其一須同步改另一(D9,設計限制)
 
-- 理由:主緒驗證後才傳入 formatter,formatter 之預設為防禦性重複(run01 D9 判為設計限制,不收斂)。
-- 盤點:`git grep -nE "fdLog = './_logs'|interval !== 'day'" -- src`(判準:`src/WSyslog.mjs` 與 `src/formatter.mjs` 各 2 筆,值相同)
+- 理由:主緒驗證後才傳入 formatter,formatter 之預設為防禦性重複(run01 D9 判為設計限制,不收斂)。formatter 之 options 為內部介面(由 `WSyslog` 以已檢之值組成、經 structured clone 傳入;R6 跨版契約),本輪(R24)不改其讀法。
+- 2026-12-02 sl795:主緒之預設改由 `getOptReader` 之呼叫承載(`rd.strict('fdLog', './_logs', …)`、`rd('interval', 'day', …)`),預設值不變,與 formatter 之值相同。
+- 盤點:`git grep -nE "rd\.strict\('fdLog', './_logs'|rd\('interval', 'day'|fdLog = './_logs'|interval = 'day'" -- src`(判準:`src/WSyslog.mjs` 2 筆〔兩個 `rd` 呼叫〕、`src/formatter.mjs` 2 筆〔`fdLog = './_logs'`、`interval = 'day'`〕,值相同)
 - 測試:無專屬測試(既有 `unit-basic`、`unit-cleanLogs` 之 day/hr 案間接涵蓋)。
 
 ### R19 對外事件一名一義:每個事件名只有一種觸發來源與一種 payload(run03 裁示)
@@ -195,38 +198,63 @@
 - 規則三(msg 與 event 之取法):對應 pino 實際寫出之 msg(實跑探測,測試以 30 種呼叫形式與 log 檔逐案比對):第 2 引數非 undefined 者即 msg(含 `''`;非文字者為 `''`),否則物件取 `obj.msg`(非 undefined 者,含 `''`、`null`),無則取 `obj.err.message`;Error 為第 1 引數時取第 2 引數,無則取其 message;`null`/`undefined` 為第 1 引數時取第 2 引數;字串、數字、布林、bigint 為第 1 引數時取其文字;一律轉為字串(數字、布林、bigint 轉字串,物件為 `''`);不還原 pino 之 printf 式插值(K11)。event 取 `obj.event`(須為字串,否則 `''`)。讀取拋錯(存取器、已撤銷之 Proxy)之欄位視為空字串,不使記錄拋錯、不使計數漏計。
 - 規則四(輸出通道之遮罩與有界,依 dspec〈診斷輸出與遮罩〉D3、D4):`getStats()` 為新增之對外輸出通道,`msg` 與 `event` 皆先經 wsemi `maskDiagText(s, [])` 遮憑證(只遮憑證:網址帳密、`password=`、`token:`、Bearer 等,不遮路徑)再截斷(msg 至多 200 字元、event 至多 100 字元,超出接 `...`,截斷點落在代理對中間時多捨一個碼元);先遮後截以免截斷點留下殘缺之憑證;`errorByEvent` 之鍵為遮罩截斷後之 event,不同 event 至多 100 個(超出併入 `'(other)'`,K13);`recent` 至多 `statsKeep` 則。log 檔本身之內容不遮罩(既有行為不變)。`maskDiagText` 自身有長度上限(2 萬字元)且永不拋錯。
 - 規則五(快照):`getStats()` 每次回傳新物件(`count`、`errorByEvent`、`recent` 皆為副本,可 JSON 往返,`errorByEvent` 以 `Object.fromEntries` 產生使 `__proto__` 等亦為自有鍵);`resetStats()` 歸零並重設 `startTime`(不動 `statsKeep`、`statsIgnoreEvents`);兩者於 `clear()` 之後仍可呼叫。
-- 規則六(opt,依 dspec〈輸入參數之檢測機制〉K3、K4、K9、V4、V9、V11):`opt.statsKeep`(有效整數 0~1000,數字字串轉換後使用;以 `rd.int` 讀取——`iseint` 判定、`cint` 轉數值,2026-12-01 sl789 起,取代自寫之 `Number(rd(…, iseint…))`)與 `opt.statsIgnoreEvents`(至多 100 項、每項非空字串之陣列)經 wsemi `getOptReader` 讀取:opt 須為一般物件(原型為 `Object.prototype` 或 `null`)、只讀自有屬性、每鍵只取一次(wsemi 1.9.91 起;非一般物件之 opt 與繼承之鍵視為未給,`opt.debug` 亦讀不到),給了而非預期者與讀取拋錯者視為未給、改用預設,`opt.debug === true` 時警告(不含傳入之值與拋出之內容,出口 `opt.funLog` 或 `console.warn`;讀取拋錯者之 `reason` 為 `'unreadable'`,wsemi 1.9.91 起);`statsIgnoreEvents` 任一元素不合(含稀疏陣列之空洞、存取器拋錯)即整個視為未給(寧多計失敗,不漏計),且以檢測當下取得之副本使用(`snapIgnoreEvents`,每元素只讀一次,不隨呼叫端之陣列後續變動);不改寫呼叫端之 opt;既有之 `fdLog`、`interval`、`numKeep`、`timeZone` 之讀法不動(行為不變),故 `opt.debug`、`opt.funLog` 目前只用於上列兩鍵。
+- 規則六(opt,依 dspec〈輸入參數之檢測機制〉K3、K4、K9、V4、V9、V11):`opt.statsKeep`(有效整數 0~1000,數字字串轉換後使用;以 `rd.int` 讀取——`iseint` 判定、`cint` 轉數值,2026-12-01 sl789 起,取代自寫之 `Number(rd(…, iseint…))`)與 `opt.statsIgnoreEvents`(至多 100 項、每項非空字串之陣列)經 wsemi `getOptReader` 讀取:opt 須為一般物件(原型為 `Object.prototype` 或 `null`)、只讀自有屬性、每鍵只取一次(wsemi 1.9.91 起;非一般物件之 opt 與繼承之鍵視為未給,`opt.debug` 亦讀不到),給了而非預期者與讀取拋錯者視為未給、改用預設,`opt.debug === true` 時警告(不含傳入之值與拋出之內容,出口 `opt.funLog` 或 `console.warn`;讀取拋錯者之 `reason` 為 `'unreadable'`,wsemi 1.9.91 起);`statsIgnoreEvents` 任一元素不合(含稀疏陣列之空洞、存取器拋錯)即整個視為未給(寧多計失敗,不漏計),且以檢測當下取得之副本使用(`snapIgnoreEvents`,每元素只讀一次,不隨呼叫端之陣列後續變動);不改寫呼叫端之 opt。(2026-12-02 sl795 更新:原載「既有之 `fdLog`、`interval`、`numKeep`、`timeZone` 之讀法不動」已由 R24 取代,該四鍵亦經同一個 `getOptReader` 讀取;`opt.debug`、`opt.funLog` 現亦用於 `interval` 之警告。)
 - 規則七:不得新增 `src/` 檔(`unit-bundle` 斷言 dist 恰三支 umd);統計邏輯留在 `src/WSyslog.mjs`。
-- 盤點:`git grep -nE "ev\.emit\(" -- src`(判準:3 站點,不變);`git grep -nE "recordStats" -- src`(判準:定義 1 處、`wrap` 內呼叫 1 處且先於 `ev.emit(level`);`git grep -nE "maskDiagText|getOptReader|iseint|rd\.int" -- src`(判準:只用於統計之遮罩與兩個 opt 鍵;`iseint` 0 處、`rd.int` 1 處〔statsKeep〕、`Number(rd` 0 處,2026-12-01 起)。
-- 測試:`test/unit-stats.test.mjs`(28 案;2026-12-01 sl789 新增 V4〔非一般物件與繼承之鍵不讀、原型為 null 者照讀〕、V11／K9〔讀取拋錯於 debug 時警告 `reason: 'unreadable'`、每鍵只取一次〕2 案,有效值清單補 `'+2'`、`'-0'`);變異 53 項(2026-11-30,鏡像根逐項改壞 `src/WSyslog.mjs` 後只跑該檔):51 項轉紅,2 項存活皆為等價或防禦性(M22 `Number()` 轉換:JS 比較運算對數字字串與 `Number()` 同為 ToNumber;M37 `pickEventMsg` 外層 catch:內部各步已逐一隔離,無輸入可達)。2026-12-01 sl789 對 `rd.int` 之一行另植 5 項:下限 0→1、拿掉上限、預設 3→5、範圍為空 4 項轉紅;「改回不轉換之 `rd`(回原字串)」存活,同 M22 為等價(`statsKeep` 只用於 `statsKeep <= 0`、`recent.length > statsKeep` 兩個與數字之關係比較;隨機對拍 20 萬個 `iseint` 有效之數字字串〔空白、正負號、`.0`、科學記號、前導 0、`-0`〕,與 `Number()` 結果之差異 0)。新增 2 案以鏡像根(HEAD 之 `src` + wsemi 1.9.90)跑皆轉紅。
+- 盤點:`git grep -nE "ev\.emit\(" -- src`(判準:3 站點,不變);`git grep -nE "recordStats" -- src`(判準:定義 1 處、`wrap` 內呼叫 1 處且先於 `ev.emit(level`);`git grep -nE "rd\.int\('statsKeep'|Number\(rd|maskDiagText" -- src`(判準:`rd.int('statsKeep'` 1 處、`Number(rd` 0 處〔2026-12-01 起〕;`maskDiagText` 只用於統計之遮罩);2026-12-02 起 `iseint` 另用於 `numKeep`(R24),不再以 `iseint` 0 處為判準。
+- 測試:`test/unit-stats.test.mjs`(28 案;2026-12-01 sl789 新增 V4〔非一般物件與繼承之鍵不讀、原型為 null 者照讀〕、V11／K9〔讀取拋錯於 debug 時警告 `reason: 'unreadable'`、每鍵只取一次〕2 案,有效值清單補 `'+2'`、`'-0'`);變異 53 項(2026-11-30,鏡像根逐項改壞 `src/WSyslog.mjs` 後只跑該檔):51 項轉紅,2 項存活皆為等價或防禦性(M22 `Number()` 轉換:JS 比較運算對數字字串與 `Number()` 同為 ToNumber;M37 `pickEventMsg` 外層 catch:內部各步已逐一隔離,無輸入可達)。2026-12-01 sl789 對 `rd.int` 之一行另植 5 項:下限 0→1、拿掉上限、預設 3→5、範圍為空 4 項轉紅;「改回不轉換之 `rd`(回原字串)」存活,同 M22 為等價(`statsKeep` 只用於 `statsKeep <= 0`、`recent.length > statsKeep` 兩個與數字之關係比較;隨機對拍 20 萬個 `iseint` 有效之數字字串〔空白、正負號、`.0`、科學記號、前導 0、`-0`〕,與 `Number()` 結果之差異 0)。新增 2 案以鏡像根(HEAD 之 `src` + wsemi 1.9.90)跑皆轉紅。2026-12-02 sl795:V4 案改為斷言「opt 之原型為他物件者(自有或繼承之統計鍵)因嚴格鍵而同步拋 `invalid opt: must be a readable object`(R24)」,Object.prototype 上之繼承之鍵(統計鍵、debug、funLog)不讀之斷言移至 `test/unit-opt.test.mjs`(於子程序暫置、呼叫後即移除)。
 
-## 三、站點狀態(2026-10-14 run02 實作後,以 §二之盤點指令實跑;`src/WSyslog.mjs` 行號於 2026-11-30 新增 R23 後重核、2026-12-01 sl789 刪除第 10 行之 import 後其後行號全數減 1)
+### R24 `WSyslog` 與 `clear` 之 opt 鍵一律經 wsemi `getOptReader` 讀取;`fdLog`、`timeZone`、`numKeep` 為嚴格鍵,給了而無效即同步拋錯(2026-12-02 sl795,第 795 項;承 sl789 需裁示)
+
+- 理由:原 `fdLog`、`interval`、`numKeep`、`timeZone` 以 lodash `get` 讀、`clear` 之 `timeLimit` 以 `get`＋`ispint` 讀,會讀繼承之鍵與非一般物件(類別實例等)之 opt(與 dspec〈輸入參數之檢測機制〉V4 丙不一致),且給了而無效一律靜默改用預設:`fdLog` 為寫入與刪除目標(`cleanLogs` 刪該夾內合日期樣式之舊檔),誤值被改走 `./_logs` 使用端不自知;`timeZone` 為非字串時被改用系統時區,切檔邊界與檔名之日期標籤即錯位;`numKeep` 之 `Infinity`(原意為不刪)被 `ispint` 收下、`0`、負數、小數卻改用 365,決定刪檔時機之鍵處置不一致。`clear` 之 `timeLimit` 超過 2147483647(含 `Infinity`、`'0x10'` 之 `ispint` 通過者)傳入 `setTimeout` 後 Node 改為 1 毫秒,逾時分支立即終結 worker。
+- 規則一(逐鍵之處置):
+
+| 鍵 | 用途 | 處置 | 理由 |
+|---|---|---|---|
+| `fdLog` | log 檔寫入之夾,亦為 `cleanLogs` 刪舊檔之夾 | **嚴格**:`rd.strict` 加 wsemi `chkPath`;給了而非原始字串(含包裝物件)、空字串、含 NUL、讀取拋錯 → 同步拋 `invalid opt.fdLog: must be a non-empty string` 或 `invalid opt.fdLog: must not contain a NUL character`(V19,不回顯);未給(undefined、null)取 `'./_logs'` | dspec 第 660 行〈寫入或刪除目標之路徑 opt 比照〉;同 wsemi `fsSrlog` 之 `opt.fdLog`(R-OPT-WRITE-TARGET-01) |
+| `timeZone` | 切檔邊界與檔名之時區 | **嚴格**:`rd.strict` 加 `isTimeZone`(非空原始字串且 `Intl.DateTimeFormat('en-US', { timeZone })` 接受);無效 → `invalid opt.timeZone: must be an IANA time zone name on this runtime, e.g. 'Asia/Taipei'`;未給為 `null`(系統時區) | K3 例外「決定資料口徑」:改用系統時區使紀錄落入另一時區之日期或小時檔(檔名之日期標籤錯位);原對無效名稱已同步拋(R12),本輪擴及非字串與空字串,訊息改 V19(原訊息含輸入值,違 V20) |
+| `numKeep` | 保留檔數,決定自動刪檔之時機 | **嚴格**:`rd.strict` 加 `iseint(v, { min: 1 })`,通過者以 `cint` 轉數值(K4);無效 → `invalid opt.numKeep: must be a positive integer`;未給依 `interval` 取 365(day)或 365*24(hr) | K3 例外「決定刪除時機」(同批 w-dwdata-tweqmp `timeToleranceRemove` 之處置);改用預設會使原要全留(`Infinity`)或誤值被改為只留 365 個 |
+| `interval` | 分檔粒度 | 一般:`rd`,非 `'day'`、`'hr'` 或讀取拋錯 → `'day'`,`opt.debug === true` 時警告 `invalid opt.interval: must be one of 'day', 'hr', using default 'day'` | K3:改用 `'day'` 只使分檔變粗,紀錄仍落入其時間所屬之檔,不改變刪除之對象,不屬錯置;主控 2026-12-02 裁定維持一般鍵(分檔粒度只影響檔案切分,不改變紀錄內容,非資料口徑) |
+| `clear` 之 `timeLimit` | 逾時保險毫秒 | 一般:另以 `getOptReader('w-syslog clear', optClear).int`,有效整數 1~2147483647(數字字串轉換後使用);非預期(含 0、負數、小數、超過上限、`Infinity`、`'0x10'`)、非一般物件之 optClear、讀取拋錯 → 預設 60000,`optClear.debug === true` 時警告 | K3〈超出範圍亦同〉(計時毫秒超過 2147483647 視為未給);`clear` 無嚴格鍵,故其 opt 非一般物件時視為未給、不拋 |
+| `statsKeep`、`statsIgnoreEvents`、`debug`、`funLog` | 本輪統計與警告 | 不變(R23);僅共用同一個 `rd` | sl789 已處理 |
+| `fdLog` 不可建立之訊息 | `WSyslog()` 建夾失敗時之拋錯 | 固定詞彙加系統錯誤碼,不帶路徑(`msgCreateFail`;2026-12-02 sl795b,主控裁定乙) | dspec V20 不回顯輸入值;路徑屬敏感類 |
+| formatter 之 options(`interval`、`fdLog`、`timeZone`) | 傳給 transport worker | 不改 | 內部介面:由 `WSyslog` 以已檢之值組成、經 structured clone 傳入(R6 跨版契約、R18 防禦性預設) |
+| 刻意不做:`fdLog` 之路徑形態(磁碟根、`.`、UNC 等)拒收 | — | 不拒 | `cleanLogs` 只刪該夾內合 `^\d{4}-\d{2}-\d{2}(T\d{2})?\.log$` 之檔、不遞迴;dspec 第 660 行所列為「非字串、空字串、含 NUL 等」;拒收有效字串輸入即改變有效輸入之行為 |
+
+- 規則二(順序,先於任何寫入):`getOptReader` 之後依 `fdLog`、`timeZone`、`numKeep`(嚴格鍵)讀取並檢查,其後才讀 `interval`、`statsKeep`、`statsIgnoreEvents`(一般鍵),故嚴格鍵之拒收先於警告;以上全部先於 pino 瀏覽器版檢查、`fsCreateFolder`、`pino.transport`(worker)與清理計時器。嚴格鍵讀取拋錯 → 該鍵之訊息(不含拋出之內容),每鍵只取一次。
+- 規則三(V4 丙):讀嚴格鍵,故 opt 給了而非一般物件(陣列、函數、字串、數字、布林、類別實例、`Map`、`Date`、原型為他物件者)或不可讀(已撤銷之 Proxy、`getPrototypeOf` 陷阱拋錯)即拋 `invalid opt: must be a readable object`(原視為未給);繼承之鍵(`Object.prototype` 上)一律不讀。
+- 規則四:V19 訊息固定且不帶輸入值(V20);`WSyslog` 之拒收以同步拋錯為失敗通道(與 R12 同)。
+- 規則五(2026-12-02 sl795b,主控裁定乙):`fdLog` 不可建立之訊息(R8 規則一;操作失敗,V19 範圍外,但 V20 不回顯輸入值、路徑屬敏感類)改為 `w-syslog: can not create fdLog (code <系統錯誤碼>)`,不帶路徑(`msgCreateFail`);原訊息回顯路徑之測試無,另補 `test/unit-fdLog.test.mjs` 2 案。已存在之連結(junction/symlink)仍依 R14 以 `isFolder` 判定、視為可用,不經此訊息。
+- 盤點:`git grep -nE "get\(opt|get\(optClear|isestr|ispint|lodash-es/get" -- src/WSyslog.mjs`(判準:只命中 `import get from 'lodash-es/get.js'` 1 筆〔供 `onFormatterError` 內 `get(info, …)`〕;`get(opt`、`get(optClear`、`isestr`、`ispint` 0 筆);`git grep -nE "rd\.strict\(|getOptReader\(" -- src/WSyslog.mjs`(判準:`rd.strict(` 3 處〔fdLog、timeZone、numKeep〕,`getOptReader(` 2 處〔WSyslog、clear〕)。
+- 測試:`test/unit-opt.test.mjs`(14 案:fdLog 非字串與空字串、含 NUL、opt 非一般物件、嚴格鍵之序、未給之預設、timeZone 無效、numKeep 無效與有效值之轉換、嚴格鍵讀取拋錯、嚴格鍵先於警告、interval 之警告、繼承之鍵不讀、clear 之 timeLimit 〔逾時分支〕與其警告)、`test/unit-lifecycle.test.mjs`(R12 案改為 V19 固定訊息)、`test/unit-stats.test.mjs`(V4 案)、`test/unit-fdLog.test.mjs`(fdLog 不可建立之固定訊息 2 案)。驗證(2026-12-02 sl795):鏡像根(HEAD 之 `src`)跑新案 14 紅 2 綠(2 綠為有效輸入不變之案:未給之預設、numKeep 之有效值轉換);變異 17 項,16 項轉紅,M7(`numKeep` 不經 `cint`)存活為等價——`numKeep` 只用於 `files.length - numKeep`,對 196,366 個 `iseint` 有效之數字字串、8 個檔數共 1,570,928 次比較,與 `cint` 結果之差異 0;L3 新舊對拍 58 案有效輸入(輸出樹、同步清理後剩餘檔、`'delete'` 事件)差異 0,工具以「多寫一檔」「多刪一檔」「改一個數字」三種變異驗過(各判 58、45、43 案不同),目前 `src` 連跑兩次差異 0。2026-12-02 sl795b(規則五):新增 2 案於修前碼 2/2 紅;`msgCreateFail` 變異 6 項(回顯路徑、拿掉 code 分支、拿掉 exists 分支、回退舊訊息、碼格式不驗、連結視為不可用〔R14〕)5 項轉紅,「碼格式不驗」存活為等價之防禦性分支(Node 之 134 個 `os.constants.errno` 名稱皆符合 `^[A-Z][A-Z0-9_]{0,63}$`);全套 101 案全綠;L3 對拍未重跑(改動只在失敗分支)。
+
+## 三、站點狀態(2026-10-14 run02 實作後,以 §二之盤點指令實跑;`src/WSyslog.mjs` 行號於 2026-11-30 新增 R23 後重核、2026-12-01 sl789 刪除第 10 行之 import 後其後行號全數減 1、2026-12-02 sl795 新增 R24 後逐列重核,以 Grep 各錨點取得)
 
 | 規則 | 站點 | 狀態 |
 |---|---|---|
 | R1 | `src/*.mjs` 頂層 | 已套:盤點 0 筆(修前 `src/WSyslog.mjs:15`、:16) |
 | R2 | `src/*.mjs` | 已套:盤點 0 筆(修前即 0 筆) |
 | R3 | `src/WSyslog.mjs:23`(`getFpFormatter` 函式內,唯一一處);`src/resolveFormatter.mjs` 不讀 `import.meta` | 已套 |
-| R4 | `src/resolveFormatter.mjs`(a)~(d);`src/WSyslog.mjs:20-26`(快取)、:279(首次 `WSyslog()` 時呼叫) | 已套 |
-| R5 | `toolg/gDistRollup.mjs` 之 external 與 globals(`'pino'`);`src/WSyslog.mjs:255-257`(瀏覽器版 pino 同步拋) | 已套 |
+| R4 | `src/resolveFormatter.mjs`(a)~(d);`src/WSyslog.mjs:20-26`(快取)、:310(首次 `WSyslog()` 時呼叫) | 已套 |
+| R5 | `toolg/gDistRollup.mjs` 之 external 與 globals(`'pino'`);`src/WSyslog.mjs:295-297`(瀏覽器版 pino 同步拋) | 已套 |
 | R6 | `src/WSyslog.mjs` options(名稱與語意不變,`fdLog` 改傳絕對路徑仍為字串);事件名 `wsyslogFormatterError`(`src/WSyslog.mjs`、`src/formatter.mjs` 各一處) | 已套 |
 | R7 | `test/tools/kit.mjs` 之 `buildPkg`(副本 + spawn 執行 `toolg/gDistRollup.mjs`)、`test/unit-bundle.test.mjs` | 已套 |
-| R8 | 規則一 `src/WSyslog.mjs:273-276`;規則二 `src/formatter.mjs:97-107`(切檔重建、內層 error 監聽)、:22-45(回報);規則三 `src/WSyslog.mjs:310-336`(監聽與轉發;`emitWriteError` :313-320 為唯一轉發點,事件名 `writeError`)、:539-541(dead 後不寫);規則四 `src/WSyslog.mjs:339-342`、:425-434(close 後隔一個 setImmediate 才移除)(run04 行號) | 已套 |
+| R8 | 規則一 `src/WSyslog.mjs:304-307`(訊息 `msgCreateFail` :65-79);規則二 `src/formatter.mjs:97-107`(切檔重建、內層 error 監聽)、:22-45(回報);規則三 `src/WSyslog.mjs:341-367`(監聽與轉發;`emitWriteError` :344-351 為唯一轉發點,事件名 `writeError`)、:570-572(dead 後不寫);規則四 `src/WSyslog.mjs:370-373`、:456-465(close 後隔一個 setImmediate 才移除)(2026-12-02 重核) | 已套 |
 | R9 | `src/WSyslog.mjs` clear(盤點 `.flush(` 0 筆) | 已套 |
-| R10 | `src/WSyslog.mjs:308` | 已套 |
-| R11 | `src/WSyslog.mjs:441`(terminate 時 R8 之監聽仍在) | 已套 |
-| R12 | `src/WSyslog.mjs:259-266`(timeZone)、:273-276(fdLog) | 已套 |
-| R13 | `src/WSyslog.mjs:295` | 已套 |
-| R14 | `src/WSyslog.mjs:34-42`(`isFolder`)、:274、:352(盤點 `fsIsFolder` 0 筆) | 已套 |
+| R10 | `src/WSyslog.mjs:339` | 已套 |
+| R11 | `src/WSyslog.mjs:472`(terminate 時 R8 之監聽仍在) | 已套 |
+| R12 | `src/WSyslog.mjs:40-51`(`isTimeZone`)、:263(timeZone 之 `rd.strict`)、:304-307(fdLog 可建立) | 已套 |
+| R13 | `src/WSyslog.mjs:326` | 已套 |
+| R14 | `src/WSyslog.mjs:54-62`(`isFolder`)、:305、:383(盤點 `fsIsFolder` 0 筆) | 已套 |
 | R15 | `src/formatter.mjs:137`(另 :96 切檔時不 end 已毀損之串流) | 已套 |
 | R16 | `package.json` | 已套(無 `exports`) |
-| R17 | `src/WSyslog.mjs:270`(`fdLogAbs`)、:273、:274、:299(formatter options)、:350-381(cleanLogs 讀刪以 fdLogAbs,事件 fp 以原 fdLog) | 已套 |
-| R18 | `src/WSyslog.mjs:218`、:223;`src/formatter.mjs:54`、:59 | 刻意不收斂(兩處值相同) |
-| R19 | `src/WSyslog.mjs:315`(`writeError`)、:371(`'delete'`)、:534(等級事件,`wrap` 經 :545-550 套六等級);文件站點 `src/WSyslog.mjs:173`(JSDoc)、`README.md:59-65`〈Errors〉;盤點 `emit('error'` 0 筆(2026-10-14 run04 重跑) | 已套 |
-| R20 | 首次清理 `src/WSyslog.mjs:387-390`(唯一一處 `setImmediate` 排程,其內 :389 為 src 唯一之 `cleanLogs()` 呼叫);每小時 :393-395;`stopAutoClean` :399-405(`clearImmediate` 與 `clearInterval` 只在此);clear 開頭 :415 呼叫一次;fin 內已無 `clearInterval`;文件站點 `src/WSyslog.mjs:173`、`README.md:103`〈Notes〉 | 已套 |
-| R21 | `src/WSyslog.mjs:173`(JSDoc,clear 進行中/完成後)、:408-409(clear 之註解);`README.md:54`〈Usage〉 | 已套 |
-| R22 | `src/WSyslog.mjs:195`(JSDoc 範例)、`README.md:38`、`g.mjs:20`、`test/unit-basic.test.mjs:21`、`test/unit-clear.test.mjs:80`(2026-11-26 盤點 5 處,皆 `{ levelLimit: 1 }`) | 已套 |
-| R23 | `src/WSyslog.mjs:45-157`(`STATS_*` 常數、`cutText`、`toText`、`maskText`、`pickEventMsg`、`snapIgnoreEvents`);:241-252(兩個 opt 鍵之 `getOptReader` 讀取);:471-520(`resetStats`、`recordStats`、`getStats`);:532(`wrap` 內先於 `ev.emit` 呼叫);:553-554(`ev.getStats`、`ev.resetStats`);文件站點 JSDoc :169-173、:187-192、`README.md`〈Run statistics〉 | 已套 |
+| R17 | `src/WSyslog.mjs:300`(`fdLogAbs`)、:304、:305、:330(formatter options)、:381-412(cleanLogs 讀刪以 fdLogAbs,事件 fp 以原 fdLog) | 已套 |
+| R18 | `src/WSyslog.mjs:255`、:269(`rd.strict`、`rd` 之預設);`src/formatter.mjs:54`、:60 | 刻意不收斂(兩處值相同) |
+| R19 | `src/WSyslog.mjs:346`(`writeError`)、:402(`'delete'`)、:565(等級事件,`wrap` 經 :576-581 套六等級);文件站點 `src/WSyslog.mjs:210`(JSDoc)、`README.md:75-81`〈Errors〉;盤點 `emit('error'` 0 筆(2026-10-14 run04 重跑) | 已套 |
+| R20 | 首次清理 `src/WSyslog.mjs:418-421`(唯一一處 `setImmediate` 排程,其內 :420 為 src 唯一之 `cleanLogs()` 呼叫);每小時 :424-426;`stopAutoClean` :430-436(`clearImmediate` 與 `clearInterval` 只在此);clear 開頭 :446 呼叫一次;fin 內已無 `clearInterval`;文件站點 `src/WSyslog.mjs:210`、`README.md:120`〈Notes〉 | 已套 |
+| R21 | `src/WSyslog.mjs:210`(JSDoc,clear 進行中/完成後)、:439-440(clear 之註解);`README.md:54`〈Usage〉 | 已套 |
+| R22 | `src/WSyslog.mjs:232`(JSDoc 範例)、`README.md:38`、`g.mjs:20`、`test/unit-basic.test.mjs:21`、`test/unit-clear.test.mjs:80`(2026-11-26 盤點 5 處,皆 `{ levelLimit: 1 }`) | 已套 |
+| R24 | `src/WSyslog.mjs:40-51`(`isTimeZone`)、:35-36(`CLEAR_TIME_LIMIT_*`)、:65-79(`msgCreateFail`)、:252(`getOptReader`)、:255-259(fdLog)、:263(timeZone)、:266(numKeep 之 `rd.strict`)、:269(interval)、:271-278(numKeep 之預設與轉換)、:304-306(fdLog 不可建立之訊息)、:449-450(clear 之 `timeLimit`);文件站點 JSDoc :201-210、`README.md:57-72`〈Options〉、`README.md:124-`〈Breaking changes〉 | 已套(逐鍵表見 R24 規則一) |
+| R23 | `src/WSyslog.mjs:82-194`(`STATS_*` 常數、`cutText`、`toText`、`maskText`、`pickEventMsg`、`snapIgnoreEvents`);:279-291(兩個 opt 鍵之讀取,共用 R24 之 `rd`);:502-551(`resetStats`、`recordStats`、`getStats`);:563(`wrap` 內先於 `ev.emit` 呼叫);:584-585(`ev.getStats`、`ev.resetStats`);文件站點 JSDoc :206-210、:224-229、`README.md`〈Run statistics〉 | 已套 |
 
 ## 三之一、測試對照(`npm test`:`mocha --parallel "test/*.test.mjs" --timeout 180000`)
 
@@ -238,8 +266,9 @@
 | `test/unit-timeZone.test.mjs`(原 timeZone) | timeZone 檔名 | 2 |
 | `test/unit-bundle.test.mjs` | R1、R2、R3(靜態);建置(R5、R7:副本執行 `toolg/gDistRollup.mjs` 之離開碼/警告、產出檔名、external);U2~U9;R4/R16(解析落點) | 16 |
 | `test/unit-resolveFormatter.test.mjs` | R4 (a)~(d)、載入時不解析 | 6 |
-| `test/unit-fdLog.test.mjs` | R8(不可建立、被刪重建、換成檔案、`writeError` 事件、無人監聽)、R12、R14、R15、R17、R19(失敗不觸發 `'error'`、各等級方法只觸發同名事件) | 8 |
-| `test/unit-lifecycle.test.mjs` | R9、R10、R11、R12 | 6 |
+| `test/unit-fdLog.test.mjs` | R8(不可建立〔含固定訊息不回顯路徑 2 案,R24〕、被刪重建、換成檔案、`writeError` 事件、無人監聽)、R12、R14、R15、R17、R19(失敗不觸發 `'error'`、各等級方法只觸發同名事件) | 10 |
+| `test/unit-lifecycle.test.mjs` | R9、R10、R11、R12(timeZone 無效之 V19 固定訊息,R24) | 6 |
+| `test/unit-opt.test.mjs` | R24(fdLog 非字串/空字串/含 NUL、opt 非一般物件、嚴格鍵之序與先於警告、未給之預設、timeZone 無效、numKeep 無效與有效值之轉換、嚴格鍵讀取拋錯、interval 之警告、繼承之鍵不讀、clear 之 timeLimit 與其警告) | 14 |
 | `test/unit-pathchars.test.mjs` | R13 | 4 |
 | `test/unit-stats.test.mjs` | R23(計數、依 event、最近則與輪替、statsKeep 與 statsIgnoreEvents 之有效值/無效值/邊界/debug 警告/快照、opt 須為一般物件且只讀自有屬性(V4)、讀取拋錯之警告與每鍵只取一次(V11、K9)、30 種呼叫形式與 log 檔逐案比對、遮罩與截斷與邊界、有界、快照、resetStats、不改變寫出與事件、統計先於 emit、統計內部失敗隔離、clear 後、dist 載入) | 28 |
 
@@ -275,3 +304,4 @@
 | 2026-10-14 | R17 | cleanLogs 不再隨 chdir 改變目標資料夾 | 修復 |
 | 2026-10-14 | R20 | 首次清理由「`WSyslog()` 內同步」改為「回傳後之下一個事件迴圈輪次(setImmediate)」;`clear()` 被呼叫即停止自動清理(原每小時計時器於 clear 完成時才停) | 建立後立即掛上之 `'delete'` 監聽器可收到首批事件;建立後同步檢查檔案者看不到首批刪除;建立後同一輪次內即 `clear()` 或 `process.exit()` 者不執行首次清理 |
 | 2026-11-30 | R23 | 新增 `log.getStats()`、`log.resetStats()` 與選項 `opt.statsKeep`、`opt.statsIgnoreEvents`(純新增;`opt.debug`、`opt.funLog` 現亦被讀取,僅用於上列兩鍵之警告) | 未呼叫者行為、寫出內容、事件全集不變(新舊對拍於同一行程以同一劇本比對輸出樹與事件全同,回傳物件之鍵只多 `getStats`、`resetStats`) |
+| 2026-12-02 | R24 | `opt.fdLog` 給了而非非空字串(非字串、`''`、含 NUL)由「改用 `./_logs`」改為同步拋 `invalid opt.fdLog: …`(先於任何寫入);`opt.timeZone` 給了而非有效 IANA 時區名稱(含非字串、`''`)由「改用系統時區」改為同步拋 `invalid opt.timeZone: …`,原對無效名稱之 `w-syslog: invalid timeZone[<值>]` 改為不帶值之 V19 訊息;`opt.numKeep` 給了而非正整數(`0`、負、小數、`Infinity`〔原為永不刪〕、`'0x10'`、超出安全整數)由「改用 365 或 365*24(`Infinity` 等原被收下)」改為同步拋 `invalid opt.numKeep: …`;`opt` 給了而非一般物件(陣列、字串、類別實例、`Map`、原型為他物件者、已撤銷之 Proxy)由「視為未給」改為同步拋 `invalid opt: must be a readable object`;繼承之鍵不再被讀(`WSyslog` 與 `clear`);`clear` 之 `opt.timeLimit` 為 `Infinity`、`'0x10'`、超過 2147483647 者由「傳入 `setTimeout` 而於 1~16 毫秒逾時」改為改用預設 60000;`opt.interval` 非 `'day'`、`'hr'` 仍為 `'day'`,`opt.debug` 為 true 時新增警告;新增 `clear` 之 `opt.debug`、`opt.funLog`;`fdLog` 不可建立之訊息由 `w-syslog: can not create fdLog[<路徑>]` 改為 `w-syslog: can not create fdLog (code <系統錯誤碼>)`(或 `(exists and is not a folder)`),不帶路徑(2026-12-02 sl795b) | 有效輸入不變(58 案新舊對拍差異 0);下游 4 個 `srLog.mjs` 皆傳一般物件字面值與有效之 `fdLog`、`interval`、已 `cint` 之 `numKeep`,不受影響(僅 `logNumKeep` 為 `'Infinity'` 之設定會由「永不刪」變為拋錯,見報告〈下游影響〉);README〈Breaking changes〉同步 |
