@@ -1,10 +1,10 @@
 {
   "name": "w-syslog",
-  "version": "1.0.85",
+  "version": "1.0.86",
   "main": "dist/w-syslog.umd.js",
   "dependencies": {
     "pino": "^10.4.0",
-    "wsemi": "^1.9.93"
+    "wsemi": "^1.9.94"
   },
   "devDependencies": {
     "w-package-tools": "^1.1.33"
