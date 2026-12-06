@@ -65,6 +65,45 @@ describe('WSyslog resolveFormatter', function() {
         assert.strict.equal(r.by, 'resolveFromSelf')
     })
 
+    it('(b) 上一層之package.json無法判為w-syslog(空檔、非JSON、BOM開頭、JSON為null/陣列/字串/數字、name缺或非字串或不同、package.json為資料夾)時皆不採用同層之同名檔', function() {
+        let contents = [
+            ['空檔', ''],
+            ['非JSON', '{'],
+            ['BOM開頭', '\u{FEFF}{"name":"w-syslog"}'],
+            ['null', 'null'],
+            ['陣列', '[{"name":"w-syslog"}]'],
+            ['字串', '"w-syslog"'],
+            ['數字', '123'],
+            ['name缺', '{"version":"0.0.0"}'],
+            ['name為數字', '{"name":123}'],
+            ['name為null', '{"name":null}'],
+            ['name為陣列', '{"name":["w-syslog"]}'],
+            ['name含尾端空白', '{"name":"w-syslog "}'],
+            ['name大小寫不同', '{"name":"W-Syslog"}'],
+            ['name為其他', '{"name":"w-syslog-x"}'],
+        ]
+        contents.push(['package.json為資料夾', null])
+        //真正之w-syslog只放在獨立之cwd下(不放在fd/node_modules): 上一層之package.json為壞JSON時, Node自身之require.resolve讀到它即拋錯而使resolveFromSelf失效,
+        //故各變體一律斷言經resolveFromCwd解析到該處, 且不得採用fd/src/formatter.mjs(同層之誘餌)
+        contents.forEach(([label, c], i) => {
+            let fd = path.join(fdRoot, `b-bad-${i}`)
+            if (c === null) {
+                fs.mkdirSync(path.join(fd, 'package.json'), { recursive: true })
+            }
+            else {
+                writeFile(path.join(fd, 'package.json'), c)
+            }
+            writeFile(path.join(fd, 'dist', 'app.umd.js'))
+            writeFile(path.join(fd, 'src', 'formatter.mjs')) //誘餌: 同層之同名檔不可被採用
+            let fdCwd = path.join(fdRoot, `b-bad-${i}-cwd`)
+            writePkg(path.join(fdCwd, 'node_modules', 'w-syslog'), 'w-syslog')
+            writeFile(path.join(fdCwd, 'node_modules', 'w-syslog', 'src', 'formatter.mjs'))
+            let r = resolveFormatter({ fpSelf: path.join(fd, 'dist', 'app.umd.js'), cwd: fdCwd })
+            assert.strict.equal(r.by, 'resolveFromCwd', `[${label}]不得判為套件根`)
+            assert.strict.equal(r.fp, path.join(fdCwd, 'node_modules', 'w-syslog', 'src', 'formatter.mjs'), `[${label}]`)
+        })
+    })
+
     it('(c) bundle不在任何含w-syslog之node_modules樹下: 由cwd模組解析', function() {
         let fdBundle = path.join(fdRoot, 'c-bundle', 'dist')
         writeFile(path.join(fdBundle, 'app.umd.js'))

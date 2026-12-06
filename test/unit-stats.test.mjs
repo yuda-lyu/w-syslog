@@ -438,9 +438,11 @@ describe('WSyslog 本輪統計(getStats、resetStats)', function() {
         [[null], '', ''],
         [[], '', ''],
         [[[1, 2]], '', ''],
+        [[{ event: 'f16' }, new Error('E16')], 'f16', 'E16'], //第2引數為Error: 寫出與統計皆為其message(帳本K14)
+        [[{ event: 'f17', msg: new Error('E17') }], 'f17', 'E17'], //msg值為Error
     ]
 
-    it('R23: event與msg之取法對應pino之呼叫形式, 且與log檔實際寫出之msg逐案一致(物件、字串、數字、Error、物件加第2引數等30種形式)', async function() {
+    it('R23: event與msg之取法對應pino之呼叫形式, 且與log檔實際寫出之msg逐案一致(物件、字串、數字、Error、物件加第2引數、值為Error等32種形式)', async function() {
         let { log, fdLog } = mk('forms', { statsKeep: 100 })
         for (let [args] of forms) {
             log.error(...args)
@@ -458,6 +460,52 @@ describe('WSyslog 本輪統計(getStats、resetStats)', function() {
             assert.strict.equal(rs[i].msg, text(rows[i].msg), `${nm}: recent.msg須同log檔實際寫出之msg`)
             assert.strict.equal(rs[i].event, typeof rows[i].event === 'string' ? rows[i].event : '', `${nm}: recent.event須同log檔實際寫出之event`)
         }
+    })
+
+    it('R23規則三: 值為Error物件之第2引數或msg, log檔寫出之msg與統計之msg一致皆為其message字串(message非字串或讀取拋錯為\'\'), 不寫出{}(帳本K14)', async function() {
+        //pino對Error值之msg原寫出{}(JSON.stringify(Error)), 內容遺失; 由msg序列化器改為message字串(同toText之Error分支: 字串message原樣、非字串message為'')
+        let { log, fdLog } = mk('err-valued', { statsKeep: 20 })
+        let eNum = new Error('E-num')
+        Object.defineProperty(eNum, 'message', { value: 5 }) //message非字串
+        let eGet = new Error('E-get')
+        Object.defineProperty(eGet, 'message', {
+            get() {
+                return boom('message-getter') //讀取message拋錯
+            },
+        })
+        let eEmpty = new Error('')
+        class MyErr extends Error {}
+        let cases = [
+            [[{ event: 'g1' }, new Error('E-g1')], 'g1', 'E-g1'], //第2引數為Error
+            [[{ event: 'g2', msg: new Error('E-g2') }], 'g2', 'E-g2'], //msg值為Error
+            [[{ event: 'g3' }, eNum], 'g3', ''],
+            [[{ event: 'g4', msg: eNum }], 'g4', ''],
+            [[{ event: 'g5' }, eEmpty], 'g5', ''],
+            [[null, new Error('E-g6')], '', 'E-g6'],
+            [[undefined, new Error('E-g7')], '', 'E-g7'],
+            [[new Error('E-g8a'), new Error('E-g8b')], '', 'E-g8b'], //第1個Error由pino寫入err鍵, 第2個為msg
+            [[{ event: 'g9' }, new MyErr('E-g9')], 'g9', 'E-g9'], //Error子類別
+            [[{ event: 'g10' }, eGet], 'g10', ''], //message存取器拋錯: 不拋錯, 視為''
+            [[{ event: 'g11', msg: eGet }], 'g11', ''],
+        ]
+        for (let [args] of cases) {
+            assert.doesNotThrow(() => log.error(...args))
+        }
+        let rs = log.getStats().recent
+        assert.strict.equal(rs.length, cases.length, '統計每則一筆')
+        await log.clear()
+        let rows = kit.readLog(fdLog).rows
+        assert.strict.equal(rows.length, cases.length, 'log檔每則一列')
+        for (let i = 0; i < cases.length; i++) {
+            let [args, event, msg] = cases[i]
+            let nm = `案#${i}(${event || args.map(label).join(', ')})`
+            assert.strict.equal(typeof rows[i].msg, 'string', `${nm}: log檔寫出之msg須為字串(不為{})`)
+            assert.strict.equal(rows[i].msg, msg, `${nm}: log檔寫出之msg`)
+            assert.strict.equal(rs[i].msg, rows[i].msg, `${nm}: 統計之msg須同log檔寫出之msg`)
+            assert.strict.equal(rs[i].event, event, `${nm}: 統計之event`)
+            assert.strict.equal(rows[i].event === undefined ? '' : rows[i].event, event, `${nm}: log檔之event照常`)
+        }
+        assert.strict.equal(rows[7].err.message, 'E-g8a', '第1個Error仍由pino之err序列化器寫入err鍵')
     })
 
     it('R23: 不還原pino之printf式插值(%s), 讀取拋錯(存取器)之欄位只使該欄位為空字串而不拋錯、不影響計數與寫檔', async function() {

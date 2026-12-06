@@ -2,17 +2,13 @@ import fs from 'fs'
 import path from 'path'
 import { Writable } from 'stream'
 import { isMainThread, parentPort, workerData } from 'worker_threads'
-import ot from 'dayjs'
-import utc from 'dayjs/plugin/utc.js'
-import timezone from 'dayjs/plugin/timezone.js'
 import get from 'lodash-es/get.js'
 import isestr from 'wsemi/src/isestr.mjs'
 import strleft from 'wsemi/src/strleft.mjs'
 import fsCreateFolder from 'wsemi/src/fsCreateFolder.mjs'
-
-
-ot.extend(utc)
-ot.extend(timezone)
+import datems2str from 'wsemi/src/datems2str.mjs'
+import datems2strTZ from 'wsemi/src/datems2strTZ.mjs'
+import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
 
 
 //EVENT_FORMATTER_ERROR, 經thread-stream之EVENT協定(其README〈Emit events〉)回報主緒之事件名, 須與src/WSyslog.mjs一致(規則帳本R6、R8)
@@ -34,7 +30,7 @@ let report = (err) => {
             code: 'EVENT',
             name: EVENT_FORMATTER_ERROR,
             args: [{
-                message: String(get(err, 'message', err)),
+                message: getErrorMessage(err),
                 code: get(err, 'code', null),
                 syscall: get(err, 'syscall', null),
                 path: get(err, 'path', null),
@@ -71,8 +67,13 @@ async function formatter(opt) {
 
     let getTimeKey = () => {
         //依timeZone決定時區基準, 確保跨機器切檔邊界與檔名一致
-        let d = isestr(timeZone) ? ot().tz(timeZone) : ot()
-        let t = d.format('YYYY-MM-DDTHH:mm:ss.SSSZ')
+        //wsemi datems2strTZ/datems2str由時刻取牆鐘欄位與偏移(指定時區用Intl, 系統時區用內建Date之本地欄位), 兩者皆不經系統時區解析牆鐘字串(R12): 系統時區有夏令時間而timeZone相異時, 目標牆鐘落於系統夏令空窗之那一小時亦不偏移
+        let ms = Date.now()
+        let t = isestr(timeZone) ? datems2strTZ(ms, timeZone) : datems2str(ms)
+        if (t === '') {
+            //時區無效(主緒已於WSyslog()驗證, 此為formatter被直接以無效值呼叫時之防線), 不可以空鍵建出'.log'
+            throw new Error('w-syslog formatter: invalid timeZone')
+        }
         if (interval === 'hr') {
             // return d.toISOString().slice(0, 13).replace(/:/g, '-') //例如2025-07-06T14
             t = strleft(t, 13)

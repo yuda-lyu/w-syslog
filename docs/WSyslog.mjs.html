@@ -51,12 +51,16 @@ import { fileURLToPath, pathToFileURL } from 'url'
 import get from 'lodash-es/get.js'
 import evem from 'wsemi/src/evem.mjs'
 import genPm from 'wsemi/src/genPm.mjs'
-import iseint from 'wsemi/src/iseint.mjs'
-import cint from 'wsemi/src/cint.mjs'
+import isstr from 'wsemi/src/isstr.mjs'
+import isestr from 'wsemi/src/isestr.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
 import chkPath from 'wsemi/src/chkPath.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
+import getDiagBriefErr from 'wsemi/src/getDiagBriefErr.mjs'
 import maskDiagText from 'wsemi/src/maskDiagText.mjs'
+import date2strTZ from 'wsemi/src/date2strTZ.mjs'
 import fsCreateFolder from 'wsemi/src/fsCreateFolder.mjs'
+import fsExists from 'wsemi/src/fsExists.mjs'
 import pino from 'pino'
 import resolveFormatter from './resolveFormatter.mjs'
 
@@ -83,18 +87,10 @@ let CLEAR_TIME_LIMIT_DEFAULT = 60 * 1000
 let CLEAR_TIME_LIMIT_MAX = 2147483647
 
 
-//isTimeZone, 是否為執行環境Intl.DateTimeFormat所接受之時區名稱(worker內dayjs tz外掛同依Intl, 規則帳本R12): 須為非空之原始字串; 永不拋錯
+//isTimeZone, 是否為執行環境Intl.DateTimeFormat所接受之時區名稱(worker內formatter以wsemi datems2strTZ取日期鍵, 同依Intl、同一判準, 規則帳本R12): 須為非空之原始字串; 永不拋錯
+//以date2strTZ(0, v)判定: 時區無效(非字串、空字串、Intl不接受)回傳'', 有效者於時刻0必得非空字串
 let isTimeZone = (v) => {
-    if (typeof v !== 'string' || v === '') {
-        return false
-    }
-    try {
-        Intl.DateTimeFormat('en-US', { timeZone: v })
-        return true
-    }
-    catch (err) {
-        return false
-    }
+    return date2strTZ(0, v) !== ''
 }
 
 
@@ -110,18 +106,16 @@ let isFolder = (fd) => {
 
 
 //msgCreateFail, fdLog不可建立時之訊息(規則帳本R8規則一、R24): 固定詞彙加系統錯誤碼, 不帶路徑(輸入參數之檢測機制V20: 訊息不回顯輸入值, 路徑屬敏感類)
-//rCreate為wsemi fsCreateFolder之結果物件: 其error為Error且帶字串code(ENOTDIR、EACCES等; wsemi已把其message改為固定詞彙)者附(code X), 只取code且限大寫字母、數字與底線; 無code而路徑已存在(檔案或失效之連結)者附(exists and is not a folder); 其餘不附
+//rCreate為wsemi fsCreateFolder之結果物件: 其error帶wsemi getDiagBriefErr白名單內之錯誤代碼(SYS系統錯誤名與NODE集合, 如ENOTDIR、EACCES; wsemi已把其message改為固定詞彙)者附(code X); 無代碼而路徑已存在(檔案或失效之連結)者附(exists and is not a folder); 其餘不附
 let msgCreateFail = (fdAbs, rCreate) => {
     let m = 'w-syslog: can not create fdLog'
-    let code = get(rCreate, 'error.code')
-    if (typeof code === 'string' &amp;&amp; /^[A-Z][A-Z0-9_]{0,63}$/.test(code)) {
+    let code = getDiagBriefErr(get(rCreate, 'error')).errCode
+    if (isstr(code)) {
         return `${m} (code ${code})`
     }
-    try {
-        fs.lstatSync(fdAbs)
+    if (fsExists(fdAbs)) {
         return `${m} (exists and is not a folder)`
     }
-    catch (err) {}
     return m
 }
 
@@ -151,17 +145,40 @@ let cutText = (s, n) => {
 }
 
 
-//toText, 轉字串: 字串原樣; 數字/布林/bigint轉字串; Error取message; 其餘(物件、函數、symbol、undefined、null)為''; 永不拋錯
+//errMsgText, Error之message文字: message為字串者原樣, 非字串(缺漏、數字、物件等)為''; 讀取拋錯(存取器)為''; 永不拋錯; 統計(toText)與寫出(serializeMsg)共用同一函數, 使統計之msg與log檔寫出之msg一致(R23規則三)
+let errMsgText = (v) => {
+    try {
+        return isstr(v.message) ? v.message : ''
+    }
+    catch (err) {
+        return ''
+    }
+}
+
+
+//serializeMsg, pino之msg序列化器(serializers.msg, 於主緒執行): msg值為Error者(呼叫形式(obj, err)、(null, err)、{ msg: err }等)改寫為其message字串, 否則pino以JSON.stringify寫出{}而遺失內容(R23規則三、K14); 其餘值原樣回傳(非Error之寫出不變); 永不拋錯(序列化器拋錯會使log方法拋錯)
+let serializeMsg = (v) => {
+    try {
+        if (v instanceof Error) {
+            return errMsgText(v)
+        }
+    }
+    catch (err) {}
+    return v
+}
+
+
+//toText, 轉字串: 字串原樣; 數字/布林/bigint轉字串; Error取message(errMsgText); 其餘(物件、函數、symbol、undefined、null)為''; 永不拋錯
 let toText = (v) => {
     try {
-        if (typeof v === 'string') {
+        if (isstr(v)) {
             return v
         }
         if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'bigint') {
             return String(v)
         }
         if (v instanceof Error) {
-            return typeof v.message === 'string' ? v.message : ''
+            return errMsgText(v)
         }
     }
     catch (err) {}
@@ -198,7 +215,7 @@ let pickEventMsg = (args) => {
             }
             else {
                 let e = safe(() => a0.event)
-                if (typeof e === 'string') {
+                if (isstr(e)) {
                     event = e
                 }
                 if (a1 !== undefined) {
@@ -232,7 +249,7 @@ let snapIgnoreEvents = (v) => {
     let r = []
     for (let i = 0; i &lt; v.length; i++) {
         let e = v[i]
-        if (typeof e !== 'string' || e === '') {
+        if (!isestr(e)) {
             return null
         }
         r.push(e)
@@ -248,13 +265,13 @@ let snapIgnoreEvents = (v) => {
  * @param {Object} [opt={}] 輸入設定物件，須為一般物件（原型為Object.prototype或null），各鍵只讀其自有屬性且每鍵只讀一次，繼承之鍵視為未給；因讀取下列嚴格鍵（fdLog、timeZone、numKeep），opt給了而非一般物件（陣列、函數、字串、數字、類別實例、Map等）或不可讀（已撤銷之Proxy）時同步拋錯'invalid opt: must be a readable object'；嚴格鍵依fdLog、timeZone、numKeep之序檢查，皆先於建立資料夾、啟動transport worker與一般鍵之警告；未給(undefined、null)時各鍵取預設，預設{}
  * @param {String} [opt.fdLog='./_logs'] 輸入儲存log資料夾字串，亦為自動清理刪除舊log檔之資料夾，須為非空字串且不含NUL字元，未給(undefined、null)取預設；為寫入與刪除目標，給了而無效即同步拋錯、不改用預設：非原始字串（含包裝String）、空字串或讀取拋錯為'invalid opt.fdLog: must be a non-empty string'，含NUL字元為'invalid opt.fdLog: must not contain a NUL character'（皆不帶輸入值），預設'./_logs'
  * @param {String} [opt.interval='day'] 輸入儲存log時分檔模式字串，可選'day'、'hr'，分別代表每日或每時分檔，給了而非上列之值或讀取拋錯者視為未給、改用預設（opt.debug為true時警告），預設'day'
- * @param {String} [opt.timeZone=null] 輸入時區字串（IANA格式如'Asia/Taipei'、'UTC'，須為執行環境Intl.DateTimeFormat所接受者），用於決定切檔邊界與檔名，未給(undefined、null)代表使用系統時區；決定切檔邊界與檔名，給了而無效（非原始字串、空字串、非有效時區名稱或讀取拋錯）即同步拋錯"invalid opt.timeZone: must be an IANA time zone name on this runtime, e.g. 'Asia/Taipei'"（不帶輸入值）、不改用系統時區，預設null
+ * @param {String} [opt.timeZone=null] 輸入時區字串（IANA格式如'Asia/Taipei'、'UTC'，須為執行環境Intl.DateTimeFormat所接受者），用於決定切檔邊界與檔名（檔名之日期與小時為該時區之牆鐘，以Intl由時刻取得，與系統時區及其夏令時間無關），未給(undefined、null)代表使用系統時區；決定切檔邊界與檔名，給了而無效（非原始字串、空字串、非有效時區名稱或讀取拋錯）即同步拋錯"invalid opt.timeZone: must be an IANA time zone name on this runtime, e.g. 'Asia/Taipei'"（不帶輸入值）、不改用系統時區，預設null
  * @param {Number|String} [opt.numKeep] 輸入保留log檔案數量正整數（數字字串轉換後使用），超出最舊檔將被自動刪除，未給(undefined、null)時於day模式為365、hr模式為365*24（約等同保留一年）；決定自動刪檔之時機，給了而非正整數（0、負數、小數、Infinity、超出安全整數、'0x10'等非十進位字串、非數字）或讀取拋錯即同步拋錯'invalid opt.numKeep: must be a positive integer'（不帶輸入值）、不改用預設
  * @param {Number|String} [opt.statsKeep=3] 輸入本輪統計之getStats().recent至多保留最近幾則fatal/error級紀錄，有效整數（0～1000，數字字串轉換後使用），0代表不保留紀錄內容（各計數仍統計），給了而非預期者視為未給、改用預設，預設3
  * @param {Array} [opt.statsIgnoreEvents=[]] 輸入不計入本輪失敗之event名稱陣列（元素須為非空字串，至多100個，與紀錄之event全字串比對），fatal/error級紀錄之event在此陣列內者仍計入count與errorByEvent，但不計入errorCount、不進入recent，給了而非預期者（含任一元素不合）視為未給、改用預設，預設[]
  * @param {Boolean} [opt.debug=false] 輸入是否於opt.interval、opt.statsKeep、opt.statsIgnoreEvents非預期或讀取拋錯而改用預設時輸出警告布林值，須恰為true才生效，預設false；警告只含鍵名與預設，不含傳入之值，出口為opt.funLog（函數，未給則console.warn）；嚴格鍵（fdLog、timeZone、numKeep）給了而無效為拋錯，不經警告
  * @param {Function} [opt.funLog=null] 輸入警告輸出函數，僅opt.debug為true時才讀，預設null
- * @returns {Object} 回傳log物件，提供fatal、error、warn、info、debug、trace紀錄函數，cleanLogs手動清理函數，及clear顯式關閉函數（回傳Promise，將殘餘log寫出後結束transport worker並停止清理計時器，附逾時保險預設60000ms可由clear之opt.timeLimit調整（有效整數1～2147483647毫秒，數字字串轉換後使用；clear之opt須為一般物件、只讀自有屬性，給了而非預期、超出範圍或讀取拋錯者視為未給、改用預設，clear之opt.debug為true時經其opt.funLog或console.warn警告且不含傳入之值），逾時時直接終止worker、可能遺失尚未寫出之log並記於stderr，冪等；clear之後不可再呼叫任何log方法：clear進行中（尚未resolve）呼叫者不會寫出並觸發'writeError'事件，clear完成後呼叫者宿主會因worker已結束而拋錯）。log物件為事件物件：呼叫各等級紀錄函數時觸發同名事件（payload為{ args }），cleanLogs刪檔時觸發'delete'事件（payload為{ fp, fn }）；建立時之首次清理於WSyslog回傳後之下一個事件迴圈輪次執行，建立後立即掛上之監聽器可收到其事件，於此之前即呼叫clear者不執行首次清理；clear被呼叫後即停止自動清理（手動cleanLogs不受限）；寫檔失敗或transport出錯時不終止宿主，改觸發'writeError'事件（payload為Error物件；無人監聽時不拋）並記於stderr；'error'事件只代表呼叫error函數，不承載寫檔失敗。opt給了而非一般物件、opt.fdLog、opt.timeZone、opt.numKeep給了而無效、opt.fdLog不可建立（訊息為固定詞彙加系統錯誤碼，如'w-syslog: can not create fdLog (code ENOTDIR)'，路徑已存在而非資料夾者為'w-syslog: can not create fdLog (exists and is not a folder)'，皆不帶路徑）、formatter解析不到、或pino被以瀏覽器版打包時，WSyslog同步拋錯。log物件另提供getStats與resetStats兩個本輪統計函數（只存於記憶體、與寫檔無關，不改變寫出之內容與事件，clear之後仍可呼叫）：getStats()回傳快照物件{ startTime, count, errorCount, errorByEvent, recent }——startTime為建立或最近一次resetStats之時間（毫秒時間戳），count為fatal、error、warn、info、debug、trace各等級方法之呼叫次數（含pino預設即濾除而不寫出之debug、trace，亦含transport出錯後不再寫出者），errorCount為fatal與error之次數（不含opt.statsIgnoreEvents所列event，即「本輪有無錯誤」之判準），errorByEvent為fatal與error依event之次數（含statsIgnoreEvents所列者；無event者之鍵為空字串，不同event至多100個，超出者併入'(other)'），recent為最近opt.statsKeep則fatal/error級紀錄（不含statsIgnoreEvents所列）之陣列，由舊至新，每則為{ level, event, msg, time }（msg為pino實際寫出之msg轉為字串、不還原%s插值，msg與event皆經wsemi maskDiagText遮憑證，msg至多200字元、event至多100字元；time為毫秒時間戳）；resetStats()將全部統計歸零並重設startTime
+ * @returns {Object} 回傳log物件，提供fatal、error、warn、info、debug、trace紀錄函數，cleanLogs手動清理函數，及clear顯式關閉函數（回傳Promise，將殘餘log寫出後結束transport worker並停止清理計時器，附逾時保險預設60000ms可由clear之opt.timeLimit調整（有效整數1～2147483647毫秒，數字字串轉換後使用；clear之opt須為一般物件、只讀自有屬性，給了而非預期、超出範圍或讀取拋錯者視為未給、改用預設，clear之opt.debug為true時經其opt.funLog或console.warn警告且不含傳入之值），逾時時直接終止worker、可能遺失尚未寫出之log並記於stderr，冪等；clear之後不可再呼叫任何log方法：clear進行中（尚未resolve）呼叫者不會寫出並觸發'writeError'事件，clear完成後呼叫者宿主會因worker已結束而拋錯）。log物件為事件物件：呼叫各等級紀錄函數時觸發同名事件（payload為{ args }），cleanLogs刪檔時觸發'delete'事件（payload為{ fp, fn }）；建立時之首次清理於WSyslog回傳後之下一個事件迴圈輪次執行，建立後立即掛上之監聽器可收到其事件，於此之前即呼叫clear者不執行首次清理；clear被呼叫後即停止自動清理（手動cleanLogs不受限）；寫檔失敗或transport出錯時不終止宿主，改觸發'writeError'事件（payload為Error物件；無人監聽時不拋）並記於stderr；'error'事件只代表呼叫error函數，不承載寫檔失敗。opt給了而非一般物件、opt.fdLog、opt.timeZone、opt.numKeep給了而無效、opt.fdLog不可建立（訊息為固定詞彙加系統錯誤碼，如'w-syslog: can not create fdLog (code ENOTDIR)'，錯誤碼只取wsemi getDiagBriefErr白名單內之系統錯誤名稱，白名單外者不附；無可附之錯誤碼而路徑已存在且非資料夾者為'w-syslog: can not create fdLog (exists and is not a folder)'，皆不帶路徑）、formatter解析不到、或pino被以瀏覽器版打包時，WSyslog同步拋錯。log物件另提供getStats與resetStats兩個本輪統計函數（只存於記憶體、與寫檔無關，不改變寫出之內容與事件，clear之後仍可呼叫）：getStats()回傳快照物件{ startTime, count, errorCount, errorByEvent, recent }——startTime為建立或最近一次resetStats之時間（毫秒時間戳），count為fatal、error、warn、info、debug、trace各等級方法之呼叫次數（含pino預設即濾除而不寫出之debug、trace，亦含transport出錯後不再寫出者），errorCount為fatal與error之次數（不含opt.statsIgnoreEvents所列event，即「本輪有無錯誤」之判準），errorByEvent為fatal與error依event之次數（含statsIgnoreEvents所列者；無event者之鍵為空字串，不同event至多100個，超出者併入'(other)'），recent為最近opt.statsKeep則fatal/error級紀錄（不含statsIgnoreEvents所列）之陣列，由舊至新，每則為{ level, event, msg, time }（msg為pino實際寫出之msg轉為字串、不還原%s插值，msg與event皆經wsemi maskDiagText遮憑證，msg至多200字元、event至多100字元；time為毫秒時間戳）；resetStats()將全部統計歸零並重設startTime
  * @example
  * import fs from 'fs'
  * import _ from 'lodash-es'
@@ -283,9 +300,9 @@ let snapIgnoreEvents = (v) => {
  *
  * let jj = fs.readFileSync(fp, 'utf8')
  * console.log(jj)
- * // {"level":30,"time":1751780174415,"pid":24144,"hostname":"DESKTOP-6R7USAO","event":"runner","msg":"start"}
- * // {"level":40,"time":1751780174415,"pid":24144,"hostname":"DESKTOP-6R7USAO","event":"monitor-memory","msg":"usage-high"}
- * // {"level":50,"time":1751780174415,"pid":24144,"hostname":"DESKTOP-6R7USAO","event":"crash","msg":"db connection","code":500}
+ * // {"level":30,"time":1751780174415,"pid":24144,"hostname":"example-host","event":"runner","msg":"start"}
+ * // {"level":40,"time":1751780174415,"pid":24144,"hostname":"example-host","event":"monitor-memory","msg":"usage-high"}
+ * // {"level":50,"time":1751780174415,"pid":24144,"hostname":"example-host","event":"crash","msg":"db connection","code":500}
  *
  */
 function WSyslog(opt = {}) {
@@ -299,7 +316,7 @@ function WSyslog(opt = {}) {
     let rd = getOptReader('w-syslog WSyslog', opt)
 
     //fdLog, log檔寫入之資料夾, 亦為cleanLogs刪除舊檔之資料夾(寫入或刪除目標之路徑opt, 嚴格鍵): 給了而非原始字串、空字串、含NUL或讀取拋錯即拒, 訊息同wsemi chkPath
-    let fdLog = rd.strict('fdLog', './_logs', (v) => typeof v === 'string', 'a non-empty string')
+    let fdLog = rd.strict('fdLog', './_logs', isstr, 'a non-empty string')
     let msgFdLog = chkPath(fdLog, 'opt.fdLog')
     if (msgFdLog !== '') {
         throw new Error(msgFdLog)
@@ -309,19 +326,16 @@ function WSyslog(opt = {}) {
     //須為有效IANA時區(R12), 否則於worker內RangeError而殺宿主, 故於此同步驗證
     let timeZone = rd.strict('timeZone', null, isTimeZone, `an IANA time zone name on this runtime, e.g. 'Asia/Taipei'`)
 
-    //numKeepGiven, 保留log檔數量, 決定自動刪檔之時機(嚴格鍵): 須為iseint判定之正整數(數字字串於下方以cint轉為數值, K4), 未給為null(依interval取預設)
-    let numKeepGiven = rd.strict('numKeep', null, (v) => iseint(v, { min: 1 }), 'a positive integer')
+    //numKeepGiven, 保留log檔數量, 決定自動刪檔之時機(嚴格鍵): rd.strictInt讀取, 須為iseint判定之正整數(數字字串由rd.strictInt轉為數值, K4), 未給為null(依interval取預設)
+    let numKeepGiven = rd.strictInt('numKeep', null, { min: 1 }, 'a positive integer')
 
     //interval, 分檔模式(一般鍵): 改用'day'只使分檔變粗, 紀錄仍落入其時間所屬之檔且不改變刪除之對象, 故依K3改用預設
     let interval = rd('interval', 'day', (v) => v === 'day' || v === 'hr', `one of 'day', 'hr'`, `'day'`)
 
     //numKeep, 未給時day模式為365、hr模式為365*24
-    let numKeep
+    let numKeep = numKeepGiven
     if (numKeepGiven === null) {
         numKeep = (interval === 'day') ? 365 : 365 * 24
-    }
-    else {
-        numKeep = cint(numKeepGiven)
     }
 
     //statsKeep、statsIgnoreEvents, 本輪統計之設定(規則帳本R23), 一般鍵: 給了就檢測, 非預期之輸入與讀取拋錯視為未給而改用預設(K3), opt.debug為true時另警告(不含傳入之值)
@@ -339,7 +353,7 @@ function WSyslog(opt = {}) {
     let ignoreSet = new Set(ignoreEvents)
 
     //pino須為node版(規則帳本R5): 打包時須把pino列external, 瀏覽器版pino無transport
-    if (typeof pino.transport !== 'function') {
+    if (!isfun(pino.transport)) {
         throw new Error('w-syslog: pino.transport is not a function, pino seems to be bundled as its browser build; list "pino" in external when bundling')
     }
 
@@ -420,7 +434,7 @@ function WSyslog(opt = {}) {
     }
 
     //log
-    let log = pino(transport)
+    let log = pino({ serializers: { msg: serializeMsg } }, transport)
     // console.log('log', log)
 
     //cleanLogs, 依numKeep保留最新N個檔, 超出的最舊檔刪除
@@ -650,7 +664,7 @@ export default WSyslog
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sat Dec 05 2026 16:28:31 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 07 2026 04:11:22 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

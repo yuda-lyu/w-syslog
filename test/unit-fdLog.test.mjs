@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import assert from 'assert'
+import getDiagBriefErr from 'wsemi/src/getDiagBriefErr.mjs'
 import kit from './tools/kit.mjs'
 import WSyslog from '../src/WSyslog.mjs'
 import formatter from '../src/formatter.mjs'
@@ -93,8 +94,10 @@ describe('WSyslog fdLog', function() {
         catch (err) {
             code = err.code
         }
+        //前提: 直接建立須失敗並帶字串code; 該code在wsemi getDiagBriefErr白名單內(如ENOTDIR、EACCES)者附於訊息, 白名單外(如Windows可能之UNKNOWN)者不附(R24規則五), 依平台而異故此案兩種皆接受
+        //(白名單內外兩向各以注入之錯誤碼確定性驗證, 見下一案, 不隨平台)
         assert.ok(/^[A-Z][A-Z0-9_]*$/.test(code), `前提: 直接建立須失敗並帶字串code, 實得[${code}]`)
-        let want = `w-syslog: can not create fdLog (code ${code})`
+        let want = getDiagBriefErr({ code }).errCode === code ? `w-syslog: can not create fdLog (code ${code})` : 'w-syslog: can not create fdLog'
         let fpFile2 = path.join(fdRoot, 'SECRET-SEG-file2')
         fs.writeFileSync(fpFile2, '')
         for (let fdLog of [fdBad, path.relative(process.cwd(), fdBad), path.join(fpFile2, 'other', 'SECRET-SEG-deep')]) {
@@ -108,6 +111,55 @@ describe('WSyslog fdLog', function() {
             assert.strict.equal(msg, want, '訊息須為固定詞彙加系統錯誤碼')
             assert.ok(!msg.includes('SECRET') && !msg.includes(path.basename(fdRoot)), '訊息不得含路徑')
         }
+    })
+
+    it('R8、R24(V20): fdLog不可建立之錯誤碼只取wsemi getDiagBriefErr白名單(注入錯誤碼, 不隨平台): 白名單內附(code X), 白名單外/小寫/非字串/無code者不附, 皆不回顯路徑與原始訊息', function() {
+        let orig = fs.mkdirSync
+        //於同步區間內暫時替換fs.mkdirSync(fsCreateFolder經fs物件之屬性呼叫), 只對指定路徑拋出mk()之錯誤, 其餘轉交原函數; 結束即還原
+        let runInjected = (tag, mk) => {
+            let fdLog = path.join(fdRoot, `inj-${tag}`, 'SECRET-SEG-sub')
+            let target = path.resolve(fdLog)
+            fs.mkdirSync = function(p, ...rest) {
+                if (path.resolve(String(p)) === target) {
+                    throw mk()
+                }
+                return orig.call(fs, p, ...rest)
+            }
+            try {
+                WSyslog({ fdLog })
+                return 'NO-THROW'
+            }
+            catch (err) {
+                return err.message
+            }
+            finally {
+                fs.mkdirSync = orig
+            }
+        }
+        let bare = 'w-syslog: can not create fdLog'
+        let mkCode = (code) => () => Object.assign(new Error(`RAW-MSG-${String(code)}`), { code })
+        let cases = [
+            //[標籤, 產生錯誤之函數, 預期之訊息, 該code應否在白名單內]
+            ['EACCES', mkCode('EACCES'), `${bare} (code EACCES)`, true],
+            ['ENOSPC', mkCode('ENOSPC'), `${bare} (code ENOSPC)`, true],
+            ['EROFS', mkCode('EROFS'), `${bare} (code EROFS)`, true],
+            ['UNKNOWN', mkCode('UNKNOWN'), bare, false],
+            ['EOF', mkCode('EOF'), bare, false],
+            ['ENXIO', mkCode('ENXIO'), bare, false],
+            ['lower', mkCode('eacces'), bare, false],
+            ['num', mkCode(13), bare, false],
+            ['empty', mkCode(''), bare, false],
+            ['nocode', () => new Error('RAW-MSG-nocode'), bare, false],
+        ]
+        for (let [tag, mk, want, inList] of cases) {
+            //前提: 預期是否附碼與wsemi白名單之判定一致(wsemi日後調整白名單時此處轉紅而非靜默改變行為)
+            let e = mk()
+            assert.strict.equal(typeof e.code === 'string' && getDiagBriefErr(e).errCode === e.code, inList, `前提: ${tag}之白名單判定須為${inList}`)
+            let msg = runInjected(tag, mk)
+            assert.strict.equal(msg, want, `${tag}之訊息`)
+            assert.ok(!msg.includes('SECRET') && !msg.includes('RAW-MSG') && !msg.includes(path.basename(fdRoot)), `${tag}之訊息不得含路徑或原始訊息`)
+        }
+        assert.ok(fs.mkdirSync === orig, 'fs.mkdirSync須已還原')
     })
 
     it('R8、R24(V20): fdLog為已存在之檔案(非資料夾)時, 訊息為固定詞彙(exists and is not a folder), 不回顯路徑', function() {
@@ -182,7 +234,7 @@ describe('WSyslog fdLog', function() {
         fs.writeFileSync(fpChild, `let { default: WSyslog } = await import(${JSON.stringify(kit.urlSrcWSyslog)})
 let log = WSyslog({ fdLog: process.argv[2], interval: 'day', timeZone: 'UTC' })
 let werrs = []
-log.on('writeError', (err) => werrs.push({ isError: err instanceof Error, code: err && err.code }))
+log.on('writeError', (err) => werrs.push({ isError: err instanceof Error, code: err && err.code, message: err && err.message }))
 log.info({ event: 'e', msg: 'should-fail' })
 await new Promise((resolve) => setTimeout(resolve, 1500))
 await log.clear()
@@ -195,6 +247,8 @@ console.log('WERRS ' + JSON.stringify(werrs))
         assert.ok(werrs.length >= 1, `須收到writeError事件: ${r.stdout} ${r.stderr}`)
         assert.ok(werrs.every((e) => e.isError), `writeError之payload須為Error: ${m && m[1]}`)
         assert.ok(werrs.some((e) => e.code === 'EISDIR'), `writeError之code須為EISDIR: ${m && m[1]}`)
+        //R8、SL7: writeError之message為formatter(worker內)原系統錯誤之訊息(經wsemi getErrorMessage取得), 不得為空或被改寫
+        assert.ok(werrs.some((e) => e.code === 'EISDIR' && typeof e.message === 'string' && e.message.startsWith('EISDIR: illegal operation on a directory')), `writeError之message須為原系統錯誤之訊息: ${m && m[1]}`)
         assert.ok(/w-syslog/.test(r.stderr), `stderr須有紀錄: ${r.stderr}`)
     })
 

@@ -1,6 +1,8 @@
 import fs from 'fs'
 import path from 'path'
 import { createRequire } from 'module'
+import get from 'lodash-es/get.js'
+import fsReadJson from 'wsemi/src/fsReadJson.mjs'
 
 
 //名稱與目標
@@ -8,15 +10,9 @@ let NAME = 'w-syslog'
 let TARGET = 'w-syslog/src/formatter.mjs'
 
 
-//isPkgRoot, 資料夾內之package.json其name是否為本套件
+//isPkgRoot, 資料夾內之package.json其name是否為本套件: wsemi fsReadJson不拋錯, 缺檔、無法讀取、非有效JSON時回傳{ error }(無success), JSON為null時success為null, 皆取不到name而得false
 let isPkgRoot = (fd) => {
-    try {
-        let j = JSON.parse(fs.readFileSync(path.join(fd, 'package.json'), 'utf8'))
-        return j.name === NAME
-    }
-    catch (err) {
-        return false
-    }
+    return get(fsReadJson(path.join(fd, 'package.json')), 'success.name') === NAME
 }
 
 

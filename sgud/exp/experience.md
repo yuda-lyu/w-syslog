@@ -100,6 +100,25 @@
 - **預期之錯誤碼在測試內以同一路徑直接 `fs.mkdirSync` 取得,不寫死平台之碼**(本機與 POSIX 皆為 `ENOTDIR`,但以實取為準);不回顯之斷言用含 `SECRET` 字樣之路徑段、並以三種路徑寫法(絕對、相對、更深)得同一訊息驗證。
 - 錯誤碼之格式守門(`^[A-Z][A-Z0-9_]{0,63}$`)為防禦性分支:Node 之 134 個 `os.constants.errno` 名稱皆符合(最長 22),故「不驗格式」之變異存活為等價;守門之意在不讓非 Node 來源之 `code` 帶入訊息。
 
+## 二之十、sl916(2026-12-07)之教訓:日期鍵改 wsemi 時區函數(R12 規則二)
+
+- **dayjs 之 `tz()` 於系統時區夏令空窗偏 1 小時之機制**:外掛先以 Intl 得目標時區之牆鐘字串,再以 `new Date(字串)` 於**系統時區**解析以求偏移;目標牆鐘落在系統春季空窗(該牆鐘於系統時區不存在)時被往後推一小時;系統曾整日被跳過之日(Pacific/Apia 2011-12-30)則整日偏移。wsemi `datems2strTZ`／`datems2str` 由時刻取牆鐘欄位與偏移(指定時區以 Intl、系統時區以內建 Date 本地欄位),不經系統時區解析字串,無此問題。
+- **多時區測試之寫法**(同 role-coder-for-test §12):以子行程之 `env.TZ` 指定系統時區並**斷言偏移確已生效**(`offJan`、`offJul`、空窗那一小時、跳日皆自子行程回報後斷言,否則 TZ 沒生效時測試假綠);假時鐘要同時覆寫 `Date.now()` 與無引數之 `new Date()`(dayjs 用後者);標準答案取自 `toLocaleString('sv-SE', { timeZone, hourCycle: 'h23' })`,與被測之 wsemi 為不同之呼叫路徑;真檔案之 L3 慢,測試內另備攔截 `fs.createWriteStream` 之快速模式,只回報檔名。
+- **Node 之 `require.resolve` 遇上層目錄之 `package.json` 無效時自己就拋錯**(空檔、非 JSON):測「上一層 `package.json` 無法判為本套件」(R4 之 `isPkgRoot`)時,若讓模組自己之解析走過該目錄,測試於改前改後皆紅而非鑑別 `isPkgRoot`;須讓壞檔只在被測函數讀得到之路徑上(另設 cwd,斷言採用 `resolveFromCwd` 而非同層之誘餌檔)。
+- **「行為保持」之改寫行可能落在未被測試覆蓋之分支**:SL8 以 `isstr` 換 `typeof` 之一行(`toText` 之 Error 分支)被 mutcheck 判存活(原無測試覆蓋),補特徵測試後才殺得掉;補測時發現該分支與 pino 實際寫出之 `msg`(`{}`)不一致(帳本 K14),屬既有行為、當輪不改、待裁示(sl916b 主控裁定改,已解決,見二之十一)。動手改寫前先 Grep 測試是否真觸及該行,可省下事後補案。
+- **L3 對拍(輸出樹版)**:假時鐘下兩批寫入相隔 90 分鐘,每案雜湊整個輸出樹(檔名＋每檔內容 sha256);系統時區 4 種(含半小時夏令、跳日)× `timeZone` 5 種 × day/hr × 各轉換點前後與系統空窗之牆鐘,900 案:882 案新舊輸出樹全同、18 案不同且皆為舊碼與標準答案不符(新碼 0 不符);以「多寫一檔」「少寫一檔」「改一個數字」三變異驗工具,各判該案不同。
+- **SL4 之白名單差異以全集量化**:改前之格式判定(`^[A-Z][A-Z0-9_]{0,63}$`)可通過 Node 已知之 160 個錯誤名,wsemi `getDiagBriefErr` 白名單只收其中 68 個,92 個不再附碼(`UNKNOWN`、`ENXIO`、`EOF`、`WSA*` 等),無新增;測試之「固定訊息案」前提須改為「所取之碼須在白名單內」,否則在不同平台取得白名單外之碼時案會假紅。
+
+## 二之十一、sl916b(2026-12-07)之教訓:Error 值之 msg 寫出與統計一致(K14)
+
+- **pino 之 `serializers.msg` 同時作用於「msg 參數」與「物件之 `msg` 欄位」**(pino 10.4.0 `lib/tools.js` 之 `asJson`:物件欄位走 `serializers[key]`、msg 參數走 `serializers[messageKey]`),故 `(obj, err)`、`(null, err)`、`(undefined, err)`、`{ msg: err }`、`(err, err)` 之第 2 個皆經它;序列化器於主緒執行(transport 之 worker 只收到已成形之 JSON 行),不受 worker 影響。序列化器拋錯會使 log 方法拋錯,須自帶 `try/catch`(已撤銷之 Proxy 之 `instanceof` 亦會拋)。
+- **寫出與統計共用同一函數**:寫出(`serializeMsg`)與統計(`toText`)共用 `errMsgText`(message 為字串者原樣、否則 `''`、讀取拋錯為 `''`),不各寫一份,日後才不會再分歧(R23 規則三)。
+- **改前碼之鏡像根須有 `package.json`**:`WSyslog` 以套件根解析 transport 目標 `w-syslog/src/formatter.mjs`,只放 `src/` 之鏡像得 `can not resolve transport target`,全部形式皆為 harness 錯而看似「全不同」;複製 `package.json` 至鏡像根即可(`node_modules` 向上解析)。
+- **特徵測試釘住之不一致,裁定改後直接反轉該案**:sl916 mutcheck 補之 K14 特徵測試(釘住「寫出 `{}`、統計為 message」),裁定改後把同一案反轉為斷言寫出與統計一致,並把 `forms` 全表加 Error 值形式(逐案對 log 檔),不另開新案;修前紅以起點快照之 `src` 跑新版測試(2 案紅,實測寫出之 `msg` 為物件)。
+- **L3 對拍(WSyslog 層)**:60 個呼叫形式各建 logger 寫一則(非 Error 45、Error 15),輸出樹正規化 `time`、`pid`、`hostname` 後雜湊;非 Error 逐位相同,Error 形式之預期輸出由改前輸出機械推得(第 1 個 `"msg":{}` 換成 message 字串)而非手寫;改前跑兩次校準差異 0,工具以「多寫一檔」「少寫一檔」「level 數字改 1」三變異驗過。跨 realm 之 Error(`vm` 內)非 `instanceof Error`,維持舊行為(寫出 `{}`、統計 `''`)。
+- **R9 計時案偶發**:`unit-lifecycle` R9 於全套平行負載下偶發逾 10 秒上限(sl916 首跑 10379ms、sl916b 首跑 10471ms 各一次;同輪另有 9514ms 之近限值),單跑 3/3 皆 4~5 秒,連跑全套另 3 次皆 114/114;與序列化器無關(20 萬次 `log.info` 之額外成本落在雜訊內:中位數 252 對 292 ms)。不放寬上限。
+- **主機名稱不入範例輸出**:JSDoc 與 README 之範例輸出用中性名稱 `example-host`;`docs/` 為發布列自 JSDoc 重建之生成物,現以 token 取代使其先與源頭一致(保位元組、換行不動)。
+
 ## 三、探測與工具
 
 - 可重用之探測工具(皆在 `./tmp/probe/`,審計後保留供實作驗收;路徑以 `tmp/pkg/<變體>/` 為套件來源):`build.mjs`(rollupFile 建任意 src)、`matrix.mjs`(使用方式 × 變體)、`matrix2.mjs`(使用方式 12 × 結束方式 3 × cwd/fdLog 3)、`exitpaths.mjs`(結束路徑 × 筆數)、`parity.mjs`(src/bundle/dist 功能對照)、`bad-fdlog.mjs`、`folder-gone*.mjs`;驗證腳本在 `./tmp/validate/`(`check-entities.mjs`、`hist-dist-all.mjs`、`rerun-claims.sh`)。
