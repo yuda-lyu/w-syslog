@@ -80,7 +80,7 @@
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WSyslog.mjs.html">WSyslog.mjs</a>, <a href="WSyslog.mjs.html#line244">line 244</a>
+        <a href="WSyslog.mjs.html">WSyslog.mjs</a>, <a href="WSyslog.mjs.html#line261">line 261</a>
     </li></ul></dd>
     
 
@@ -127,7 +127,7 @@
 
     <h5 class="h5-examples">Example</h5>
     
-    <pre class="prettyprint"><code>import fs from 'fs'import _ from 'lodash-es'import w from 'wsemi'import WSyslog from './src/WSyslog.mjs'w.fsCleanFolder('./_logs')let log = WSyslog()log.info({ event: 'runner', msg: 'start' })log.warn({ event: 'monitor-memory', msg: 'usage-high', ratio: 85.4 })log.error({ event: 'crash', msg: 'db connection', code: 500 })//本輪統計(只存於記憶體): 各等級次數、fatal/error之次數與依event之次數、最近之fatal/error紀錄let st = log.getStats()console.log(st.errorCount, st.errorByEvent, st.recent[0].msg)// 1 { crash: 1 } db connectionlog.resetStats() //歸零, 供下一輪重新統計await log.clear() //顯式關閉, flush殘餘log並終止transport worker, 之後不可再呼叫log方法let vpfs = w.fsTreeFolder('./_logs', { levelLimit: 1 }) //log檔皆直接位於fdLog下, 只列第1層// console.log('vpfs', vpfs)let fp = _.get(vpfs, `0.path`, '')let jj = fs.readFileSync(fp, 'utf8')console.log(jj)// {"level":30,"time":1751780174415,"pid":24144,"hostname":"DESKTOP-6R7USAO","event":"runner","msg":"start"}// {"level":40,"time":1751780174415,"pid":24144,"hostname":"DESKTOP-6R7USAO","event":"monitor-memory","msg":"usage-high"}// {"level":50,"time":1751780174415,"pid":24144,"hostname":"DESKTOP-6R7USAO","event":"crash","msg":"db connection","code":500}</code></pre>
+    <pre class="prettyprint"><code>import fs from 'fs'import _ from 'lodash-es'import w from 'wsemi'import WSyslog from './src/WSyslog.mjs'w.fsCleanFolder('./_logs')let log = WSyslog()log.info({ event: 'runner', msg: 'start' })log.warn({ event: 'monitor-memory', msg: 'usage-high', ratio: 85.4 })log.error({ event: 'crash', msg: 'db connection', code: 500 })//本輪統計(只存於記憶體): 各等級次數、fatal/error之次數與依event之次數、最近之fatal/error紀錄let st = log.getStats()console.log(st.errorCount, st.errorByEvent, st.recent[0].msg)// 1 { crash: 1 } db connectionlog.resetStats() //歸零, 供下一輪重新統計await log.clear() //顯式關閉, flush殘餘log並終止transport worker, 之後不可再呼叫log方法let vpfs = w.fsTreeFolder('./_logs', { levelLimit: 1 }) //log檔皆直接位於fdLog下, 只列第1層// console.log('vpfs', vpfs)let fp = _.get(vpfs, `0.path`, '')let jj = fs.readFileSync(fp, 'utf8')console.log(jj)// {"level":30,"time":1751780174415,"pid":24144,"hostname":"example-host","event":"runner","msg":"start"}// {"level":40,"time":1751780174415,"pid":24144,"hostname":"example-host","event":"monitor-memory","msg":"usage-high"}// {"level":50,"time":1751780174415,"pid":24144,"hostname":"example-host","event":"crash","msg":"db connection","code":500}</code></pre>
 
 
 
@@ -337,7 +337,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入時區字串（IANA格式如'Asia/Taipei'、'UTC'，須為執行環境Intl.DateTimeFormat所接受者），用於決定切檔邊界與檔名，未給(undefined、null)代表使用系統時區；決定切檔邊界與檔名，給了而無效（非原始字串、空字串、非有效時區名稱或讀取拋錯）即同步拋錯&quot;invalid opt.timeZone: must be an IANA time zone name on this runtime, e.g. 'Asia/Taipei'&quot;（不帶輸入值）、不改用系統時區，預設null</p></td>
+            <td class="description last"><p>輸入時區字串（IANA格式如'Asia/Taipei'、'UTC'，須為執行環境Intl.DateTimeFormat所接受者），用於決定切檔邊界與檔名（檔名之日期與小時為該時區之牆鐘，以Intl由時刻取得，與系統時區及其夏令時間無關），未給(undefined、null)代表使用系統時區；決定切檔邊界與檔名，給了而無效（非原始字串、空字串、非有效時區名稱或讀取拋錯）即同步拋錯&quot;invalid opt.timeZone: must be an IANA time zone name on this runtime, e.g. 'Asia/Taipei'&quot;（不帶輸入值）、不改用系統時區，預設null</p></td>
         </tr>
 
     
@@ -574,7 +574,7 @@
 
         
 <div class="param-desc">
-    <p>回傳log物件，提供fatal、error、warn、info、debug、trace紀錄函數，cleanLogs手動清理函數，及clear顯式關閉函數（回傳Promise，將殘餘log寫出後結束transport worker並停止清理計時器，附逾時保險預設60000ms可由clear之opt.timeLimit調整（有效整數1～2147483647毫秒，數字字串轉換後使用；clear之opt須為一般物件、只讀自有屬性，給了而非預期、超出範圍或讀取拋錯者視為未給、改用預設，clear之opt.debug為true時經其opt.funLog或console.warn警告且不含傳入之值），逾時時直接終止worker、可能遺失尚未寫出之log並記於stderr，冪等；clear之後不可再呼叫任何log方法：clear進行中（尚未resolve）呼叫者不會寫出並觸發'writeError'事件，clear完成後呼叫者宿主會因worker已結束而拋錯）。log物件為事件物件：呼叫各等級紀錄函數時觸發同名事件（payload為{ args }），cleanLogs刪檔時觸發'delete'事件（payload為{ fp, fn }）；建立時之首次清理於WSyslog回傳後之下一個事件迴圈輪次執行，建立後立即掛上之監聽器可收到其事件，於此之前即呼叫clear者不執行首次清理；clear被呼叫後即停止自動清理（手動cleanLogs不受限）；寫檔失敗或transport出錯時不終止宿主，改觸發'writeError'事件（payload為Error物件；無人監聽時不拋）並記於stderr；'error'事件只代表呼叫error函數，不承載寫檔失敗。opt給了而非一般物件、opt.fdLog、opt.timeZone、opt.numKeep給了而無效、opt.fdLog不可建立（訊息為固定詞彙加系統錯誤碼，如'w-syslog: can not create fdLog (code ENOTDIR)'，路徑已存在而非資料夾者為'w-syslog: can not create fdLog (exists and is not a folder)'，皆不帶路徑）、formatter解析不到、或pino被以瀏覽器版打包時，WSyslog同步拋錯。log物件另提供getStats與resetStats兩個本輪統計函數（只存於記憶體、與寫檔無關，不改變寫出之內容與事件，clear之後仍可呼叫）：getStats()回傳快照物件{ startTime, count, errorCount, errorByEvent, recent }——startTime為建立或最近一次resetStats之時間（毫秒時間戳），count為fatal、error、warn、info、debug、trace各等級方法之呼叫次數（含pino預設即濾除而不寫出之debug、trace，亦含transport出錯後不再寫出者），errorCount為fatal與error之次數（不含opt.statsIgnoreEvents所列event，即「本輪有無錯誤」之判準），errorByEvent為fatal與error依event之次數（含statsIgnoreEvents所列者；無event者之鍵為空字串，不同event至多100個，超出者併入'(other)'），recent為最近opt.statsKeep則fatal/error級紀錄（不含statsIgnoreEvents所列）之陣列，由舊至新，每則為{ level, event, msg, time }（msg為pino實際寫出之msg轉為字串、不還原%s插值，msg與event皆經wsemi maskDiagText遮憑證，msg至多200字元、event至多100字元；time為毫秒時間戳）；resetStats()將全部統計歸零並重設startTime</p>
+    <p>回傳log物件，提供fatal、error、warn、info、debug、trace紀錄函數，cleanLogs手動清理函數，及clear顯式關閉函數（回傳Promise，將殘餘log寫出後結束transport worker並停止清理計時器，附逾時保險預設60000ms可由clear之opt.timeLimit調整（有效整數1～2147483647毫秒，數字字串轉換後使用；clear之opt須為一般物件、只讀自有屬性，給了而非預期、超出範圍或讀取拋錯者視為未給、改用預設，clear之opt.debug為true時經其opt.funLog或console.warn警告且不含傳入之值），逾時時直接終止worker、可能遺失尚未寫出之log並記於stderr，冪等；clear之後不可再呼叫任何log方法：clear進行中（尚未resolve）呼叫者不會寫出並觸發'writeError'事件，clear完成後呼叫者宿主會因worker已結束而拋錯）。log物件為事件物件：呼叫各等級紀錄函數時觸發同名事件（payload為{ args }），cleanLogs刪檔時觸發'delete'事件（payload為{ fp, fn }）；建立時之首次清理於WSyslog回傳後之下一個事件迴圈輪次執行，建立後立即掛上之監聽器可收到其事件，於此之前即呼叫clear者不執行首次清理；clear被呼叫後即停止自動清理（手動cleanLogs不受限）；寫檔失敗或transport出錯時不終止宿主，改觸發'writeError'事件（payload為Error物件；無人監聽時不拋）並記於stderr；'error'事件只代表呼叫error函數，不承載寫檔失敗。opt給了而非一般物件、opt.fdLog、opt.timeZone、opt.numKeep給了而無效、opt.fdLog不可建立（訊息為固定詞彙加系統錯誤碼，如'w-syslog: can not create fdLog (code ENOTDIR)'，錯誤碼只取wsemi getDiagBriefErr白名單內之系統錯誤名稱，白名單外者不附；無可附之錯誤碼而路徑已存在且非資料夾者為'w-syslog: can not create fdLog (exists and is not a folder)'，皆不帶路徑）、formatter解析不到、或pino被以瀏覽器版打包時，WSyslog同步拋錯。log物件另提供getStats與resetStats兩個本輪統計函數（只存於記憶體、與寫檔無關，不改變寫出之內容與事件，clear之後仍可呼叫）：getStats()回傳快照物件{ startTime, count, errorCount, errorByEvent, recent }——startTime為建立或最近一次resetStats之時間（毫秒時間戳），count為fatal、error、warn、info、debug、trace各等級方法之呼叫次數（含pino預設即濾除而不寫出之debug、trace，亦含transport出錯後不再寫出者），errorCount為fatal與error之次數（不含opt.statsIgnoreEvents所列event，即「本輪有無錯誤」之判準），errorByEvent為fatal與error依event之次數（含statsIgnoreEvents所列者；無event者之鍵為空字串，不同event至多100個，超出者併入'(other)'），recent為最近opt.statsKeep則fatal/error級紀錄（不含statsIgnoreEvents所列）之陣列，由舊至新，每則為{ level, event, msg, time }（msg為pino實際寫出之msg轉為字串、不還原%s插值，msg與event皆經wsemi maskDiagText遮憑證，msg至多200字元、event至多100字元；time為毫秒時間戳）；resetStats()將全部統計歸零並重設startTime</p>
 </div>
 
 
@@ -633,7 +633,7 @@
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sat Dec 05 2026 16:28:31 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 07 2026 04:11:22 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
