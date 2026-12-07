@@ -8,8 +8,25 @@ A logger based on pino for nodejs, saving log files by day or hour.
 [![npm download](https://img.shields.io/npm/dm/w-syslog.svg)](https://npmjs.org/package/w-syslog) 
 [![jsdelivr download](https://img.shields.io/jsdelivr/npm/hm/w-syslog.svg)](https://www.jsdelivr.com/package/npm/w-syslog)
 
-## Documentation
-To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-syslog/WSyslog.html).
+## 定位
+Node.js日誌輸出器,依日或時分檔儲存並自動清理舊檔
+
+## 何時用 / 不適用
+- 適用:Node.js 常駐服務或批次把結構化 log 依日或時分檔寫入,可指定時區
+- 適用:依保留檔數自動刪除舊 log
+- 適用:批次結束時以 `getStats()` 判斷本輪有無錯誤
+- 不適用:任務狀態、逾時判定與告警,請用 `w-sysstate`
+- 不適用:瀏覽器端把資料顯示於網頁,請用 `w-consolelog`
+- 不適用:多個實例共用同一 `fdLog`(清理舊檔會刪到彼此之檔,寫入可能交錯)
+
+## API 一覽
+<!-- wpt:api:start files=WSyslog.mjs -->
+
+| 名稱 | 參數 | 說明 |
+| --- | --- | --- |
+| WSyslog | [opt], [opt.fdLog], [opt.interval], [opt.timeZone], [opt.numKeep], [opt.statsKeep], [opt.statsIgnoreEvents], [opt.debug], [opt.funLog] | 輸出log |
+
+<!-- wpt:api:end -->
 
 ## Installation
 
@@ -45,6 +62,32 @@ console.log(jj)
 // {"level":30,"time":1751780174415,"pid":24144,"hostname":"example-host","event":"runner","msg":"start"}
 // {"level":40,"time":1751780174415,"pid":24144,"hostname":"example-host","event":"monitor-memory","msg":"usage-high"}
 // {"level":50,"time":1751780174415,"pid":24144,"hostname":"example-host","event":"crash","msg":"db connection","code":500}
+```
+
+## 用法
+```alias
+import fs from 'fs'
+import WSyslog from 'w-syslog'
+
+let fdLog = './_logs_example'
+fs.rmSync(fdLog, { recursive: true, force: true })
+
+let log = WSyslog({ fdLog, interval: 'day' })
+log.info({ event: 'runner', msg: 'start' })
+log.warn({ event: 'monitor-memory', msg: 'usage-high', ratio: 85.4 })
+log.error({ event: 'crash', msg: 'db connection', code: 500 })
+
+let st = log.getStats()
+console.log(st.errorCount, st.errorByEvent, st.recent[0].msg)
+// => 1 { crash: 1 } db connection
+
+await log.clear() //寫出殘餘log並結束worker, 之後不可再呼叫log方法
+
+for (let fn of fs.readdirSync(fdLog)) {
+    console.log(fs.readFileSync(`${fdLog}/${fn}`, 'utf8'))
+}
+
+fs.rmSync(fdLog, { recursive: true, force: true })
 ```
 
 ## Usage
@@ -135,3 +178,6 @@ Next release. Inputs that used to be accepted silently are now rejected or read 
 - The `message` of a `writeError` that comes from the log writer is now taken with wsemi `getErrorMessage`: unchanged for `Error` objects (including the text of system errors); a thrown value that is not an `Error` is shown as its text or JSON (for example `{"a":1}`) instead of `[object Object]`.
 - The message thrown when `fdLog` can not be created no longer contains the path: it changed from `w-syslog: can not create fdLog[<path>]` to `w-syslog: can not create fdLog (code <system error code>)` (or `(exists and is not a folder)` when the path exists and is not a folder). Code that matched the old text should match the prefix `w-syslog: can not create fdLog` instead.
 - When the second argument of a log method, or the `msg` field of the logged object, is an `Error` object, the line written to the log file now has `"msg":"<message>"` (the `message` string; `""` when `message` is not a string or reading it throws). Before, pino wrote `"msg":{}` (`JSON.stringify` of an `Error` has no enumerable field), so the error text was missing from the log file while `getStats().recent[].msg` already held it; the two now agree. Every other value is written exactly as before, and so is an `Error` given as the first argument (written under `err`, with its message as `msg`). An `Error` from another realm (for example a `vm` context) is not an `instanceof Error` and is written as before. Code that read this `msg` as an object (`{}`) should read the string instead.
+
+## Documentation
+To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-syslog/WSyslog.html).
