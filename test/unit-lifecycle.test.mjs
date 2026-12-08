@@ -54,14 +54,32 @@ describe('WSyslog lifecycle', function() {
         kit.rmrf(fdRoot)
     })
 
+    //R9之判準不看牆鐘秒數(其受機器負載影響, 全庫連動滿載時曾實測10745ms而偶發轉紅), 改看與機器速度無關之完成路徑:
+    //clear依賴flush(cb)/ready而卡住時, 只能由逾時分支結束, 該分支必於stderr印'w-syslog clear: timeout'並terminate worker
+    //(實測卡住之變異下CLEAR-MS恰等於timeLimit, 且資料已同步寫出而筆數仍完整, 故筆數不是區分卡住之訊號, 區分靠逾時註記);
+    //正常完成路徑(transport.end() -> 'close')不印該註記(該註記之存在與否由下方R11兩案以timeLimit=1為正例佐證)
+    //timeLimit僅作防卡死之寬鬆保護: 傳30000ms(為滿載實測最大值約10.7秒之約3倍, 遠低於clear預設之60秒與runNode之90秒殺行程上限),
+    //不作為判準, 卡住時以逾時註記而非牆鐘值判紅
+    //筆數完整則受相依套件限制: thread-stream之end()等worker消化至多10秒, 逾時即destroy(stderr印'end() took too long (10s)')而遺失資料,
+    //此為機器過載(worker於10秒內消化不完約5MB)之結果, 與clear之完成路徑無關(w-syslog此時仍經正常路徑收尾、不印逾時註記);
+    //該標記出現時視為過載而略過筆數斷言(this.skip(), 於報告列為pending, 不計為通過), 其餘斷言(未經逾時分支、宿主存活、clear已resolve)仍先斷言
+    let R9_TIME_LIMIT = 30000
     for (let [n, padLen, label] of [[14000, 200, '約4.1MB'], [20000, 200, '約5.9MB']]) {
-        it(`R9: READY前同步寫入${label}後clear, 數秒內完成且筆數完整, 宿主存活`, async function() {
+        it(`R9: READY前同步寫入${label}後clear, 經正常路徑完成(非逾時分支)且筆數完整, 宿主存活`, async function() {
             let fdLog = path.join(fdRoot, `clear-${n}`)
-            let r = await kit.runNode([fpChild, fdLog, String(n), String(padLen), 'clear', '0', '0'], { timeout: 60000 })
+            let r = await kit.runNode([fpChild, fdLog, String(n), String(padLen), 'clear', String(R9_TIME_LIMIT), '0'], { timeout: 90000 })
+            //宿主存活: 離開碼0且未被殺
+            assert.strict.equal(r.killed, false, `宿主不可被殺: ${r.stderr}`)
             assert.strict.equal(r.code, 0, r.stderr)
+            //clear已resolve(子程序於await clear之後印出, 其後續之碼得以執行)
             let m = r.stdout.match(/CLEAR-MS (\d+)/)
             assert.ok(m, r.stdout)
-            assert.ok(parseInt(m[1], 10) < 10000, `clear須於10秒內完成, 實測${m[1]}ms`)
+            //主斷言: 未經逾時分支(clear不得卡在flush(cb)/ready而等到逾時才結束); 訊息所附毫秒僅供診斷
+            assert.ok(!r.stderr.includes('w-syslog clear: timeout'), `clear經逾時分支結束(卡住, ${m[1]}ms): ${r.stderr}`)
+            //過載(相依套件之end()已放棄, 資料遺失屬預期)時略過筆數斷言
+            if (r.stderr.includes('end() took too long')) {
+                this.skip()
+            }
             assert.strict.equal(countLc(fdLog), n)
         })
     }

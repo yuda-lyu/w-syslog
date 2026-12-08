@@ -116,8 +116,16 @@
 - **改前碼之鏡像根須有 `package.json`**:`WSyslog` 以套件根解析 transport 目標 `w-syslog/src/formatter.mjs`,只放 `src/` 之鏡像得 `can not resolve transport target`,全部形式皆為 harness 錯而看似「全不同」;複製 `package.json` 至鏡像根即可(`node_modules` 向上解析)。
 - **特徵測試釘住之不一致,裁定改後直接反轉該案**:sl916 mutcheck 補之 K14 特徵測試(釘住「寫出 `{}`、統計為 message」),裁定改後把同一案反轉為斷言寫出與統計一致,並把 `forms` 全表加 Error 值形式(逐案對 log 檔),不另開新案;修前紅以起點快照之 `src` 跑新版測試(2 案紅,實測寫出之 `msg` 為物件)。
 - **L3 對拍(WSyslog 層)**:60 個呼叫形式各建 logger 寫一則(非 Error 45、Error 15),輸出樹正規化 `time`、`pid`、`hostname` 後雜湊;非 Error 逐位相同,Error 形式之預期輸出由改前輸出機械推得(第 1 個 `"msg":{}` 換成 message 字串)而非手寫;改前跑兩次校準差異 0,工具以「多寫一檔」「少寫一檔」「level 數字改 1」三變異驗過。跨 realm 之 Error(`vm` 內)非 `instanceof Error`,維持舊行為(寫出 `{}`、統計 `''`)。
-- **R9 計時案偶發**:`unit-lifecycle` R9 於全套平行負載下偶發逾 10 秒上限(sl916 首跑 10379ms、sl916b 首跑 10471ms 各一次;同輪另有 9514ms 之近限值),單跑 3/3 皆 4~5 秒,連跑全套另 3 次皆 114/114;與序列化器無關(20 萬次 `log.info` 之額外成本落在雜訊內:中位數 252 對 292 ms)。不放寬上限。
+- **R9 計時案偶發**:`unit-lifecycle` R9 於全套平行負載下偶發逾 10 秒上限(sl916 首跑 10379ms、sl916b 首跑 10471ms 各一次;同輪另有 9514ms 之近限值),單跑 3/3 皆 4~5 秒,連跑全套另 3 次皆 114/114;與序列化器無關(20 萬次 `log.info` 之額外成本落在雜訊內:中位數 252 對 292 ms)。不放寬上限。(2026-12-08 sl1015 起判準改為完成路徑,不再有牆鐘門檻,見二之十二。)
 - **主機名稱不入範例輸出**:JSDoc 與 README 之範例輸出用中性名稱 `example-host`;`docs/` 為發布列自 JSDoc 重建之生成物,現以 token 取代使其先與源頭一致(保位元組、換行不動)。
+
+## 二之十二、sl1015(2026-12-08)之教訓:R9 之判準由牆鐘改為完成路徑
+
+- **牆鐘門檻偶發轉紅之真因可能是相依之放棄路徑**:R9 舊判準「clear 須於 10 秒內完成」於全庫連動滿載時偶發轉紅(10379、10471、10745 ms,皆略逾 10 秒).thread-stream 之 `end()` 等 worker 消化至多 10 秒(`thread-stream/index.js:559-573`)即 destroy,stderr 印 `end() took too long (10s)` 且資料遺失——偶發之耗時恰落在此值略上,推定為同一成因(當時未保留 stderr,未直接證實).
+- **改寫**:卡住(clear 依賴 `flush(cb)`／`ready`)只能經逾時分支結束,該分支必印 `w-syslog clear: timeout`;故主斷言為「未印該註記、離開碼 0 且未被殺、`CLEAR-MS` 有印(clear 已 resolve)」,`timeLimit` 30 秒只作防卡死.相依已放棄(印 `end() took too long`)時 `this.skip()`(pending,不計通過)而不斷言筆數;未放棄時筆數必須完整.
+- **驗證**:現行碼 2/2(1.5、2.0 秒);鏡像根兩種卡住之變異(clear 改等 `flush(cb)`、改等 `ready`)皆轉紅(`CLEAR-MS` 約 5008 ms＝其 `timeLimit`,帶逾時註記,筆數仍完整 20000——筆數不是區分卡住之訊號);重現負載 3 輪(`clearMs` 12.6～14.3 秒)皆 2 pending、0 紅.
+- **已知限制(非本項範圍)**:READY 前同步寫入數 MB 後 clear,於機器過載時遺失資料(負載實測 389～1328／14000 筆);成因在 thread-stream 之 10 秒上限,w-syslog 之收尾路徑正常.
+- **派工備註**:本輪由 agy `claude-sonnet-5-5-high` 執行,約 30 分鐘時遇 agy 第三方額度上限(429)中斷,測試與帳本已改完、報告未寫;主控檢視差異與 `tmp/` 之實跑紀錄後收尾(本節與 state 由主控補寫).
 
 ## 三、探測與工具
 
