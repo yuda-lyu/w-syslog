@@ -21,12 +21,12 @@ let fpFxAfter = fileURLToPath(new URL('./fixtures/log-after-clear.mjs', import.m
 
 
 function runNode(args) {
-    //以子程序執行fixture, 回傳{code, stderr, ms}
+    //以子程序執行fixture, 回傳{code, killed, stderr, ms}; timeout僅為防卡死之上限(逾時被殺時killed為true), 不作快慢之判準
     return new Promise((resolve) => {
         let ts = Date.now()
-        execFile(process.execPath, args, { cwd: process.cwd() }, (err, stdout, stderr) => {
+        execFile(process.execPath, args, { cwd: process.cwd(), timeout: 90000 }, (err, stdout, stderr) => {
             let code = err ? err.code : 0
-            resolve({ code, stderr, ms: Date.now() - ts })
+            resolve({ code, killed: !!(err && err.killed), stderr, ms: Date.now() - ts })
         })
     })
 }
@@ -108,29 +108,35 @@ describe('WSyslog clear', function() {
         assert.strict.equal(p1, p3)
     })
 
-    it('子程序寫300筆log後clear, 行程於數秒內自然退出且無漏筆', async function() {
+    it('子程序寫300筆log後clear, 行程自然退出且無漏筆', async function() {
 
-        let { code, stderr, ms } = await runNode([fpFxExit, fdLogChild, '1', '300'])
+        let { code, killed, stderr, ms } = await runNode([fpFxExit, fdLogChild, '1', '300'])
 
+        assert.strict.equal(killed, false, `子程序應自行結束(未於90秒內退出), 實測${ms}ms, stderr=${stderr}`)
         assert.strict.equal(code, 0, `子程序應exit 0, 實得code=${code}, stderr=${stderr}`)
-        assert.ok(ms < 20000, `子程序應於數秒內退出, 實測${ms}ms`)
-        assert.strict.equal(countLogLines(`${fdLogChild}_0`), 300)
+        //判準不看牆鐘秒數(受機器負載影響), 看完成路徑(同unit-lifecycle之R9): clear卡住時只能由逾時分支(預設60000ms)結束, 該分支必於stderr印'w-syslog clear: timeout'
+        assert.ok(!stderr.includes('w-syslog clear: timeout'), `clear經逾時分支結束(卡住, ${ms}ms): ${stderr}`)
+        assert.strict.equal(countLogLines(`${fdLogChild}_0`), 300, `應有300筆log, stderr=${stderr}`)
     })
 
     it('壓測: 10實例各寫300筆後逐一clear, 行程自然退出且無漏筆', async function() {
 
-        let { code, stderr } = await runNode([fpFxExit, fdLogStress, '10', '300'])
+        let { code, killed, stderr } = await runNode([fpFxExit, fdLogStress, '10', '300'])
 
+        assert.strict.equal(killed, false, `子程序應自行結束(未於90秒內退出), stderr=${stderr}`)
         assert.strict.equal(code, 0, `子程序應exit 0, 實得code=${code}, stderr=${stderr}`)
+        assert.ok(!stderr.includes('w-syslog clear: timeout'), `clear經逾時分支結束(卡住): ${stderr}`)
+        //每實例僅300筆, 相依之end()10秒上限不是此量級之限制, 故不比照R9、R10略過筆數
         for (let i = 0; i < 10; i++) {
-            assert.strict.equal(countLogLines(`${fdLogStress}_${i}`), 300, `實例${i}應有300筆log`)
+            assert.strict.equal(countLogLines(`${fdLogStress}_${i}`), 300, `實例${i}應有300筆log, stderr=${stderr}`)
         }
     })
 
     it('clear後再寫log, 非同步丟the worker has exited(子程序exit非0)', async function() {
 
-        let { code, stderr } = await runNode([fpFxAfter, fdLogAfter])
+        let { code, killed, stderr } = await runNode([fpFxAfter, fdLogAfter])
 
+        assert.strict.equal(killed, false, `子程序應自行結束而非被逾時終止, stderr=${stderr}`)
         assert.notStrictEqual(code, 0, 'clear後再寫log的子程序應以非0退出')
         assert.ok(stderr.includes('the worker has exited'), `stderr應含'the worker has exited', 實得: ${stderr}`)
     })

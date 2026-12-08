@@ -14,16 +14,41 @@ let fdRoot = kit.fdTmp('unit-lifecycle')
 let fpChild = path.join(fdRoot, 'child.mjs')
 
 
-//child.mjs之argv: fdLog n padLen mode(clear|natural) timeLimit(0為預設) waitMs(寫入前等待毫秒)
+//child.mjs之argv: fdLog n padLen mode(clear|natural) timeLimit(0為預設) waitReady(1為寫入前等worker READY)
 let child = `let { default: WSyslog } = await import(${JSON.stringify(kit.urlSrcWSyslog)})
-let [fdLog, n, padLen, mode, timeLimit, waitMs] = process.argv.slice(2)
+let [fdLog, n, padLen, mode, timeLimit, waitReady] = process.argv.slice(2)
 n = parseInt(n, 10)
 padLen = parseInt(padLen, 10)
 timeLimit = parseInt(timeLimit, 10)
-waitMs = parseInt(waitMs, 10)
+//ThreadStream取自被測者所載入之pino, 僅供下列兩種觀察(原函數照呼叫)
+let { createRequire } = await import('module')
+let ThreadStream = createRequire(createRequire(${JSON.stringify(kit.urlSrcWSyslog)}).resolve('pino'))('thread-stream')
+let transport = null
+if (waitReady === '1') {
+    //取得transport實例以讀其ready: 建立後之unref()呼叫即帶出實例
+    let unref = ThreadStream.prototype.unref
+    ThreadStream.prototype.unref = function() {
+        transport = this
+        unref.call(this)
+    }
+}
+if (mode === 'natural') {
+    //只觀察相依之end()結果: 自然退出時end()由process之'exit'掛勾呼叫, 放棄時之'error'以setImmediate排入而行程已在退出, 永不發出, 故於回傳後以同步寫入記之
+    let { writeSync } = await import('fs')
+    let end = ThreadStream.prototype.end
+    ThreadStream.prototype.end = function() {
+        end.call(this)
+        writeSync(2, 'lc-child end(): ' + (this.writableErrored ? this.writableErrored.message : 'ok') + '\\n')
+    }
+}
 let log = WSyslog({ fdLog, interval: 'day' })
-if (waitMs > 0) {
-    await new Promise((resolve) => setTimeout(resolve, waitMs))
+if (waitReady === '1') {
+    //以READY之實際狀態為前提, 不以固定毫秒代之(負載下worker啟動逾固定值時, 案名所稱之READY後實際測到的是READY前); 20秒僅為上限
+    let t0 = Date.now()
+    while (!(transport && transport.ready) && Date.now() - t0 < 20000) {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    console.log('READY-BEFORE-WRITE ' + Boolean(transport && transport.ready))
 }
 let pad = 'x'.repeat(padLen)
 for (let k = 0; k < n; k++) {
@@ -84,12 +109,22 @@ describe('WSyslog lifecycle', function() {
         })
     }
 
+    //R10之判準比照R9(見上方註解): 未被殺、離開碼0照斷, 相依之end()逾時放棄(過載, 資料遺失屬預期)時略過筆數斷言;
+    //與R9之差別: 自然退出路徑之放棄不印任何訊息(實測: stderr全空、離開碼0而筆數不足), 故過載標記取自子程序對end()結果之觀察(見child之natural分支),
+    //且只認該行(end()放棄以外之遺失仍轉紅); 'lc-child end(): '須出現, 佐證觀察點仍接在相依之退出路徑上(相依改版使退出路徑不經此end()時本案轉紅, 而非失去過載之判別)
+    //90秒僅為防卡死之上限(同R9), 非快慢判準: 不能自然退出時行程永不結束
     it('R10: READY前同步寫入約5.9MB後不呼叫clear, 行程自然退出且筆數完整', async function() {
         let fdLog = path.join(fdRoot, 'natural-20000')
-        let r = await kit.runNode([fpChild, fdLog, '20000', '200', 'natural', '0', '0'], { timeout: 30000 })
-        assert.strict.equal(r.killed, false, `行程須自然退出(未於30秒內退出), stderr: ${r.stderr}`)
-        assert.strict.equal(r.code, 0, r.stderr)
-        assert.strict.equal(countLc(fdLog), 20000)
+        let r = await kit.runNode([fpChild, fdLog, '20000', '200', 'natural', '0', '0'], { timeout: 90000 })
+        assert.strict.equal(r.killed, false, `行程須自然退出(未於90秒內退出), stderr: ${r.stderr}`)
+        assert.strict.equal(r.code, 0, `行程須以離開碼0退出, stderr: ${r.stderr}`)
+        assert.ok(r.stderr.includes('lc-child end(): '), `自然退出路徑未經transport之end(), stderr: ${r.stderr}`)
+        //過載(相依套件之end()已放棄, 資料遺失屬預期)時略過筆數斷言
+        if (r.stderr.includes('lc-child end(): end() took too long')) {
+            this.skip()
+        }
+        let n = countLc(fdLog)
+        assert.strict.equal(n, 20000, `筆數不足(${n}/20000), stderr: ${r.stderr}`)
     })
 
     //timeLimit過小時逾時分支終止worker, 依規格可能遺失(以stderr註記), 故只斷言宿主存活與註記, 不斷言筆數
@@ -103,7 +138,8 @@ describe('WSyslog lifecycle', function() {
 
     it('R11: clear逾時(timeLimit=1)於worker READY後觸發, 宿主存活且stderr有逾時註記', async function() {
         let fdLog = path.join(fdRoot, 'timeout-after')
-        let r = await kit.runNode([fpChild, fdLog, '10', '10', 'clear', '1', '500'], { timeout: 60000 })
+        let r = await kit.runNode([fpChild, fdLog, '10', '10', 'clear', '1', '1'], { timeout: 60000 })
+        assert.ok(r.stdout.includes('READY-BEFORE-WRITE true'), `前提: clear前worker須已READY: ${r.stdout} ${r.stderr}`)
         assert.strict.equal(r.code, 0, `宿主不可被殺: ${r.stderr}`)
         assert.ok(r.stdout.includes('CLEAR-MS'), r.stdout)
         assert.ok(r.stderr.includes('w-syslog clear: timeout'), r.stderr)

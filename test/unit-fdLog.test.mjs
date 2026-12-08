@@ -14,6 +14,24 @@ import formatter from '../src/formatter.mjs'
 let fdRoot = kit.fdTmp('unit-fdLog')
 
 
+//childAwaitWriteError, 子程序內以writeError實際發出為clear前之同步點, 不以固定毫秒: 寫入失敗之回報晚於收尾者, writeError與stderr皆無(帳本K16),
+//而回報之時間隨worker就緒與機器負載而異, 固定之等待於高負載下使寫檔失敗之案轉紅或空過;
+//以包住ev.emit偵測而不掛監聽器(無人監聽之案亦適用), 回傳事件之錯誤碼; guard為永不發出時之上限(回傳none, 其後之斷言轉紅), 亦使事件迴圈存活(transport已unref)
+let childAwaitWriteError = `let awaitWriteError = (log) => new Promise((resolve) => {
+    let guard = setTimeout(() => resolve('none'), 20000)
+    let emit = log.emit
+    log.emit = function(name, ...args) {
+        let r = emit.call(this, name, ...args)
+        if (name === 'writeError') {
+            clearTimeout(guard)
+            resolve(args[0] && args[0].code)
+        }
+        return r
+    }
+})
+`
+
+
 function utcDay(offsetDay = 0) {
     return new Date(Date.now() + offsetDay * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
 }
@@ -232,11 +250,13 @@ describe('WSyslog fdLog', function() {
         fs.mkdirSync(path.join(fdLog, `${utcDay(1)}.log`))
         let fpChild = path.join(fdRoot, 'child-err-listen.mjs')
         fs.writeFileSync(fpChild, `let { default: WSyslog } = await import(${JSON.stringify(kit.urlSrcWSyslog)})
+${childAwaitWriteError}
 let log = WSyslog({ fdLog: process.argv[2], interval: 'day', timeZone: 'UTC' })
 let werrs = []
 log.on('writeError', (err) => werrs.push({ isError: err instanceof Error, code: err && err.code, message: err && err.message }))
+let seen = awaitWriteError(log)
 log.info({ event: 'e', msg: 'should-fail' })
-await new Promise((resolve) => setTimeout(resolve, 1500))
+await seen
 await log.clear()
 console.log('WERRS ' + JSON.stringify(werrs))
 `)
@@ -260,6 +280,7 @@ console.log('WERRS ' + JSON.stringify(werrs))
         fs.mkdirSync(path.join(fdBad, `${utcDay(1)}.log`))
         let fpChild = path.join(fdRoot, 'child-r19.mjs')
         fs.writeFileSync(fpChild, `let { default: WSyslog } = await import(${JSON.stringify(kit.urlSrcWSyslog)})
+${childAwaitWriteError}
 let [fdBad, fdOk] = process.argv.slice(2)
 let levels = ['fatal', 'error', 'warn', 'info', 'debug', 'trace']
 let watch = (log) => {
@@ -273,6 +294,7 @@ let watch = (log) => {
 //寫檔失敗之實例: 只呼叫info
 let logBad = WSyslog({ fdLog: fdBad, interval: 'day', timeZone: 'UTC' })
 let bad = watch(logBad)
+let seenBad = awaitWriteError(logBad)
 logBad.info({ event: 'r19', msg: 'bad-info' })
 //正常之實例: 六個等級各呼叫一次
 let logOk = WSyslog({ fdLog: fdOk, interval: 'day', timeZone: 'UTC' })
@@ -280,7 +302,8 @@ let ok = watch(logOk)
 for (let k of levels) {
     logOk[k]({ event: 'r19', msg: 'ok-' + k })
 }
-await new Promise((resolve) => setTimeout(resolve, 1500))
+//失敗之實例以事件同步; 1500ms僅為正常實例「不觸發writeError」之否定觀察窗
+await Promise.all([seenBad, new Promise((resolve) => setTimeout(resolve, 1500))])
 await logBad.clear()
 await logOk.clear()
 console.log('GOT ' + JSON.stringify({ bad, ok }))
@@ -317,14 +340,17 @@ console.log('GOT ' + JSON.stringify({ bad, ok }))
         fs.mkdirSync(path.join(fdLog, `${utcDay(1)}.log`))
         let fpChild = path.join(fdRoot, 'child-err-nolisten.mjs')
         fs.writeFileSync(fpChild, `let { default: WSyslog } = await import(${JSON.stringify(kit.urlSrcWSyslog)})
+${childAwaitWriteError}
 let log = WSyslog({ fdLog: process.argv[2], interval: 'day', timeZone: 'UTC' })
+let seen = awaitWriteError(log)
 log.info({ event: 'e', msg: 'should-fail' })
-await new Promise((resolve) => setTimeout(resolve, 1500))
+console.log('SEEN ' + await seen)
 await log.clear()
 console.log('ALIVE')
 `)
         let r = await kit.runNode([fpChild, fdLog], { timeout: 30000 })
         assert.strict.equal(r.code, 0, `宿主不可被殺: ${r.stderr}`)
+        assert.ok(r.stdout.includes('SEEN EISDIR'), `前提: 寫檔失敗(EISDIR)須已於無監聽之下發出writeError: ${r.stdout} ${r.stderr}`)
         assert.ok(r.stdout.includes('ALIVE'), r.stdout)
     })
 

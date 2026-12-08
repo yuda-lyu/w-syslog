@@ -11,6 +11,7 @@
 - 修訂:2026-12-02 sl795b,依主控裁定:`fdLog` 不可建立之訊息改為固定詞彙加系統錯誤碼、不帶路徑(R8 規則一、R24 規則五;`src/WSyslog.mjs` 新增 `msgCreateFail`,其後行號 +17/+18,§三逐列重核),移除 K14;`interval` 維持一般鍵(R24 規則一)。
 - 修訂:2026-12-07 sl916(第 916 項,承 12-05 wsemi 下游盤查 SL1~SL16):日期鍵(log 檔名之日期與小時)由 dayjs＋utc、timezone 外掛改為 wsemi `datems2strTZ(Date.now(), timeZone)`／`datems2str(Date.now())`(指定時區用 Intl、系統時區用內建 Date 本地欄位,皆不經系統時區解析牆鐘字串,修系統時區有夏令時間而 `opt.timeZone` 相異時春季空窗那一小時之檔名偏 1 小時;R12 規則二);`isTimeZone` 改 `date2strTZ(0, v) !== ''`(SL6)、`numKeep` 改 `rd.strictInt`(SL2,R24 盤點之 `rd.strict(` 由 3 處改 2 處加 `rd.strictInt(` 1 處)、`msgCreateFail` 改 `getDiagBriefErr(...).errCode` 與 `fsExists`(SL4、SL3;錯誤碼取較嚴之白名單,R24 規則五)、`isPkgRoot` 改 `fsReadJson`(SL5)、formatter 回報之 message 改 `getErrorMessage`(SL7)、行內 `typeof` 判定改 `isstr`／`isestr`／`isfun`(SL8);§三站點行號逐列重核;`src/formatter.mjs` 移除 dayjs 三個 import(`package.json` 本就未列 dayjs,為 wsemi 之相依)。
 - 修訂:2026-12-07 sl916b(第 916 項續,主控裁定①②):R23 規則三補「`Error` 物件為第 2 引數或 `msg` 值時,log 檔寫出與統計之 `msg` 一致,皆為其 `message` 字串」——`src/WSyslog.mjs` 新增 `errMsgText`(`toText` 之 Error 分支與寫出共用)與 pino 之 `serializers.msg`(`serializeMsg`),修寫出為 `{}` 之內容遺失;K14 由「待裁示之既有行為」改為已解決(§四、§五);README 範例輸出之作者主機名稱改為中性名稱(去識別,README、`g.mjs`、`src/WSyslog.mjs` JSDoc、生成之 `docs/`);`src/WSyslog.mjs` 行號 ≥101 者 +23,§三逐列重核。
+- 修訂:2026-12-09 sl1209(第 1027 項):只改測試——R10 之筆數判準比照 R9(相依之 `end()` 放棄時 pending),同類之固定秒數判準兩處改為事件或完成路徑;新增 K15、K16(待裁示);`src/` 未動。
 - 盤點指令一律用 `git grep`(本機無 `rg` 執行檔);站點狀態:**已套 / 未套 / 刻意不套**(附理由)。
 - 類別:**本套件在每一種使用方式下都能載入並正確寫出 log**(ESM 匯入 src、CJS `require` main、ESM 以套件名匯入、被下游以 w-package-tools rollupFile 打包),含 transport 目標檔解析、log 資料夾、`clear()`、行程結束之寫出、失敗時之表現。
 
@@ -102,14 +103,15 @@
 
 - 理由:pino 只在 `onReady` 內 unref(`pino/lib/transport.js:151-158`),ready 不成立時行程永不自然退出;pino 於 ready 前已掛之 exit 掛勾(`:149`、`:160-172`)仍負責補寫。
 - 盤點:`git grep -n "transport.unref()" -- src`(判準 1 筆,緊接 `pino.transport(...)` 之後)
-- 測試:`test/unit-lifecycle.test.mjs`「READY 前大量寫入後不 clear 自然結束」。
+- 測試:`test/unit-lifecycle.test.mjs`「READY 前大量寫入後不 clear 自然結束」(約 5.9MB、20000 筆)。**判準(2026-12-09 sl1209)比照 R9**:主斷言為「未被殺(90 秒內自然退出;90 秒只作防卡死,同 R9 之 `runNode` 上限,不能自然退出之變異以此判紅)、離開碼 0」;相依之 `end()` 放棄(等 worker 消化至多 10 秒,同 R9 所述之上限)時筆數斷言以 `this.skip()` 略過(pending,不計為通過),否則筆數必須完整;各斷言訊息附子程序之 stderr。**與 R9 之差別:自然退出路徑之放棄不印任何訊息**——此路徑之 `end()` 由 pino 之 `'exit'` 掛勾呼叫,放棄時之 `'error'` 以 `setImmediate` 發出(`thread-stream/index.js:466-496`),行程已在退出,永不發出;R8 之 stderr 與 `writeError` 皆無(K15)。實測(測試鏡像:令 formatter 每 100 筆停 100 毫秒):離開碼 0、未被殺、**stderr 為空字串**、筆數 7299~8499/20000。故過載標記不能取自子程序之 stderr 原樣,改由子程序腳本(僅 natural 模式)包一層 `ThreadStream.prototype.end`:呼叫原函數後以 `fs.writeSync(2, …)` 同步寫出 `lc-child end(): ok` 或放棄之訊息;`lc-child end(): ` 之出現另作斷言(相依改版使退出路徑不經此 `end()` 時本案轉紅,而非靜默失去判別)。略過之條件限於 stderr 含 `lc-child end(): end() took too long`(觀察行之行首,不以他處出現之同字樣為準)。**刻意不略過者**:`flushSync` 之 10 秒逾時(`_flushSync took too long`)在退出掛勾內拋錯、離開碼非 0,本案照紅(其可觀察性不同,不是本判法所涵蓋之放棄);寫檔失敗所致之遺失(K16 型)不產生放棄訊息,筆數斷言照紅。**限制**:標記只表示 `end()` 放棄,不分原因(worker 病態緩慢之回歸亦呈 pending,同 R9);故過載下本案可能 pending,筆數完整性以低負載之執行為準。
+- 同類(寫死之秒數或固定等待受機器負載影響)之判準,2026-12-09 一併改為事件或完成路徑:`test/unit-clear.test.mjs`「子程序寫300筆log後clear」(原 `ms < 20000`,改斷未被殺〔90 秒只作防卡死〕且 stderr 無逾時註記,卡住時由 clear 預設 60 秒之逾時分支印出);同檔壓測案與 clear 後再寫案補「未被殺」、壓測案另補逾時註記與 stderr(每實例 300 筆,不略過筆數);`test/unit-fdLog.test.mjs` 三案(原固定等 1500 毫秒後 `clear()`,改等 `writeError` 事件、20 秒為上限;見 K16;R19 案另保留 1500 毫秒,只作正常實例「不觸發 `writeError`」之否定觀察窗);`test/unit-lifecycle.test.mjs` R11 之 READY 後案(原固定等 500 毫秒充當 READY,改輪詢 transport 之 `ready` 並斷言其成立)。
 
 ### R11 任何 `worker.terminate()` 之前,主緒必已掛 `'error'` 監聽
 
 - 理由:READY 後 terminate 令 worker 以 code 1 結束,ThreadStream 發 `'error'`(`thread-stream/index.js:211-221`),無人接即殺宿主。
 - 規則:逾時分支於 stderr 註記「可能遺失」;R8 之監聽要到 `'close'` 後才移除,故 terminate 時必已掛著。
 - 盤點:`git grep -n "terminate()" -- src`
-- 測試:`test/unit-lifecycle.test.mjs`「clear 逾時(timeLimit=1)於 READY 前/後宿主存活」。
+- 測試:`test/unit-lifecycle.test.mjs`「clear 逾時(timeLimit=1)於 READY 前/後宿主存活」。**鑑別力缺口(2026-12-09 sl1209 實測,既有、未修)**:拿掉主緒對 transport 之 `'error'` 監聽,兩案不一定轉紅——READY 後案 terminate 後只見 `'close'`、未見 `'error'`(8/8),故恆綠;READY 前案僅在 `_flushSync took too long (10s)` 之 `'error'` 出現時轉紅(該改壞之下 8 次中 4 次),其餘通過。本規則之守住仍靠盤點與讀碼。
 
 ### R12 可在主緒同步驗證之輸入一律於 `WSyslog()` 同步驗證
 
@@ -296,6 +298,8 @@
 | K12 | 傳給 log 方法之物件,其 `event`、`msg`、`err.message` 會被統計多讀一次(pino 之外);存取器屬性有副作用者多觸發一次 | R23 規則三;`test/unit-stats.test.mjs` 之存取器案 |
 | K13 | `errorByEvent` 之不同 event 超過 100 個時併入 `'(other)'`,與真名為 `'(other)'` 之 event 併計 | R23 規則四;`test/unit-stats.test.mjs` 之有界案 |
 | K14 | **已解決(2026-12-07 sl916b,主控裁定改)**:傳給 log 方法之**第 2 引數或 `msg` 值為 `Error` 物件**時,pino 原寫出之 `msg` 為物件 `{}`(`JSON.stringify(Error)`,內容遺失),而 `getStats().recent[].msg` 取其 `message`,與 R23 規則三不一致;現寫出與統計皆為其 `message` 字串(`message` 非字串或讀取拋錯為 `''`),寫出經 pino `serializers.msg`(`serializeMsg`),與統計共用 `errMsgText`。殘留限制:跨 realm 之 `Error`(如 `vm` 環境,非 `instanceof Error`)維持寫出 `{}`、統計 `''`(與一般非文字物件同);K11 不變 | R23 規則三;`test/unit-stats.test.mjs`「R23規則三: 值為Error物件之第2引數或msg」案 |
+| K15 | **未呼叫 `clear()` 而自然退出時,相依之 `end()` 放棄不可觀察**:worker 於 10 秒內消化不完(機器過載或寫檔極慢)時,尾段資料遺失,而離開碼 0、stderr 無訊息、不觸發 `writeError`(`'error'` 之發出排在已退出之事件迴圈);呼叫 `clear()` 之路徑同一狀況有 stderr 之 `w-syslog transport error: Error: end() took too long (10s)` 與 `writeError`。`clear()` 只使放棄可觀察(該次 `clear()` 仍 resolve),不保證完整落盤;須知是否完整者於 `clear()` 前監聽 `writeError`。是否於退出路徑補註記(改 `src`)待裁示 | 2026-12-09 sl1209 實測(延遲注入之鏡像:7299/20000,stderr 空);R10 之測試判準 |
+| K16 | **寫檔失敗之後緊接著 `clear()` 或行程自然退出時,失敗不可觀察**:該筆遺失,`writeError` 與 stderr 皆無。與建立後經過多久無關(建立後 0、300、1500 毫秒寫入而緊接著結束皆然);寫入後再等 300 毫秒才結束則兩者皆有。讀碼(推定之成因):失敗只由內層串流之 `'error'` 事件回報,寫入回呼之錯誤不另處理(`src/formatter.mjs:101-107`、`:125-128`),收尾可早於該事件;本機以「log 檔名被資料夾占用」觸發時,開檔成功、寫入時才失敗(EISDIR)。是否修(改 `src`)待裁示 | 2026-12-09 sl1209 實測(Windows;各情境 5/5;其他失敗成因與平台未測);`test/unit-fdLog.test.mjs` 之 R8、R19 與無人監聽案因此以 `writeError` 事件同步後才 `clear()` |
 
 ## 五、破壞性/可見行為變更紀錄(供發布說明)
 
