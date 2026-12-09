@@ -139,6 +139,20 @@
 - **「等某狀態」不可用固定毫秒代**:R11 之 READY 後案以 500 毫秒充當 READY,worker 啟動慢時實際測到 READY 前;改讀狀態並斷言前提成立。
 - **R11 兩案分不出有無 `'error'` 監聽**(帳本 R11):改壞實驗存活時先量實際發出了哪些事件,不要只看紅綠。
 
+## 二之十四、sk1209(2026-12-09)之教訓:結束中之可觀察性(R25、K15、K16)
+
+- **`'exit'` 內只有同步呼叫算數**:事件、`setImmediate`、worker 之 `postMessage`／`console.error` 全部不送達。要在結束時知道另一執行緒發生過什麼,用 `SharedArrayBuffer`(經 `pino.transport` 之 target options 傳入可共享;寫端先寫內容、後 `Atomics.add` 次數)。
+- **取相依之放棄訊號不必加監聽器**:pino 之各條退出路徑(READY 前之 `process.on('exit')`、READY 後之 on-exit-leak-free、`beforeExit`)都經 transport 實例之 `flushSync`／`end` 方法,包實例方法即涵蓋,且與監聽器先後無關;`end()` 放棄時 `writableErrored` 同步可讀。
+- **寫檔失敗要在寫入回呼就回報**:Node 之 Writable 先以錯誤呼叫寫入回呼,fs 串流之 `'error'` 要等 fd 關閉後才發,收尾可搶在中間。同一失敗兩處到達,以串流物件為鍵去重(WeakSet),不以「整個實例一次」去重。
+- **開檔失敗與寫入失敗之次數語意不同**:開檔失敗(唯讀檔、POSIX 之資料夾占名)很快發 `'error'` 並重開,重開是另一次失敗;斷言「恰一次」只在寫入時才失敗之觸發法(Windows 資料夾占名)成立。要確定性驗去重,直接呼叫 formatter:`write` 與 `end` 是同步發出、開檔是非同步,先後固定。
+- **故障注入放進 worker**:`NODE_OPTIONS=--import=<檔>` 對 worker 執行緒亦生效;以 `workerData.workerData.$context.threadStreamVersion` 限定只作用於 thread-stream 之 worker。確定性觸發 transport `'error'`:令 worker 停在無窮迴圈、待處理資料超過緩衝(約 5MB)後 `terminate()`。
+- **Windows 之 Git Bash 以 `cmd /c "set X=…&& …"` 傳環境變數會被改寫**(`/c` 變磁碟路徑,離開碼 0、無輸出),改以 node 之 `spawnSync` 帶 `env`。
+- **worker 之 `console.error` 與 `postMessage` 是兩條各自送達之路**(worker 之 stdio 由主緒轉送):兩端都印同一件事,緊接著結束時會印兩行或只剩一端。要「恰一次」就只留一個出口(本套件由主緒寫,文字用全域 `console.Console` 接 `Writable` 取得,不必引用 `util`)。這類窗口讀碼看似很窄而誤判為低:以延遲注入逐段加寬後實測次數(就緒延遲情境 400 次中 147 次)。
+- **在 `process` 上加模組層監聽器會移動 `MaxListeners` 警告門檻**:全套測試看不出來(單一子程序只建一兩個實例)。加監聽器時,以「同步建立 N 個實例」對改前改後各量一次。
+- **使用端之監聽器不可在相依之退出掛勾之間呼叫**:其中 `process.exit()` 會略過尚未執行之掛勾(含其他實例之寫出);先排佇列,由排在最後之 `'exit'` 監聽器發出。
+- **跨執行緒讀取端要能單獨驅動**:只靠「真的讓寫檔失敗」驅動時,部分送達、超過保留筆數、讀得晚等分支隨時序與平台而走不到,全套綠而突變存活。由測試代 worker 依契約寫入共享記憶體,即可逐分支確定性驅動。
+- **突變刪掉傳給 transport 之路徑選項時,測試子程序會把日誌寫到 repo 根之 `./_logs`**:突變批次結束後查工作樹有無新增,清掉。
+
 ## 三、探測與工具
 
 - 可重用之探測工具(皆在 `./tmp/probe/`,審計後保留供實作驗收;路徑以 `tmp/pkg/<變體>/` 為套件來源):`build.mjs`(rollupFile 建任意 src)、`matrix.mjs`(使用方式 × 變體)、`matrix2.mjs`(使用方式 12 × 結束方式 3 × cwd/fdLog 3)、`exitpaths.mjs`(結束路徑 × 筆數)、`parity.mjs`(src/bundle/dist 功能對照)、`bad-fdlog.mjs`、`folder-gone*.mjs`;驗證腳本在 `./tmp/validate/`(`check-entities.mjs`、`hist-dist-all.mjs`、`rerun-claims.sh`)。

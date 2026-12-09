@@ -46,6 +46,13 @@ function srcLines() {
 }
 
 
+//localDay, 系統時區之日期字串
+function localDay(offsetDay = 0) {
+    let d = new Date(Date.now() + offsetDay * 24 * 60 * 60 * 1000)
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+
 describe('WSyslog bundle', function() {
 
     before(async function() {
@@ -182,6 +189,36 @@ describe('WSyslog bundle', function() {
         let r = await kit.runNode([path.join(fdApp, 'consumer.cjs'), fpB3, fdLog, 'U9', 'clear'], { cwd: fdApp })
         assert.strict.equal(r.code, 0, r.stderr)
         assert.ok(/CREATE-THROW .*pino.*external/.test(r.stdout), r.stdout)
+    })
+
+    it('K16(R8、R25): dist與下游打包之寫檔失敗後不呼叫clear自然結束, stderr有formatter error', async function() {
+        for (let [k, spec] of [['K16dist', 'w-syslog'], ['K16down', fpB1]]) {
+            //consumer以系統時區取日: 今日與明日(跨午夜)之log檔名建成資料夾
+            let fdLog = path.join(fdLogs, k)
+            for (let offset of [0, 1]) {
+                fs.mkdirSync(path.join(fdLog, `${localDay(offset)}.log`), { recursive: true })
+            }
+            let r = await kit.runNode([path.join(fdApp, 'consumer.cjs'), spec, fdLog, k, 'natural'], { cwd: fdApp, timeout: 30000 })
+            assert.strict.equal(r.code, 0, `${k}: ${r.stderr}`)
+            assert.ok(r.stderr.includes('w-syslog formatter error:'), `${k}: ${r.stderr}`)
+        }
+    })
+
+    it('K15(R25): dist與下游打包之相依放棄寫出時, stderr有恰一行固定訊息', async function() {
+        let env = {
+            NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} --import=${new URL('./fixtures/preload-ts-worker.mjs', import.meta.url).href}`.trim(),
+            WSL_TEST_FAULT: 'slow-write',
+        }
+        //相依放棄約需10秒, 併行啟動; 全部子程序結束後才斷言(runNode不reject), 失敗時不留執行中之子程序
+        let rs = await Promise.all([['K15dist', 'w-syslog'], ['K15down', fpB1]].map(async ([k, spec]) => {
+            let fdLog = path.join(fdLogs, k)
+            return { k, fdLog, r: await kit.runNode([path.join(fdApp, 'consumer.cjs'), spec, fdLog, k, 'natural'], { cwd: fdApp, env, timeout: 90000 }) }
+        }))
+        for (let { k, fdLog, r } of rs) {
+            assert.strict.equal(r.code, 0, `${k}: ${r.stderr}`)
+            assert.ok(!kit.hasMsg(fdLog, k), `${k}: 前提: 紀錄須未寫出`)
+            assert.strict.equal(r.stderr.split(`${kit.msgExitLoss}\n`).length - 1, 1, `${k}: ${r.stderr}`)
+        }
     })
 
     it('R4/R16: 下游bundle之formatter由模組解析取得, 落點在素材根之下', function() {

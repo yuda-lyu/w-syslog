@@ -14,7 +14,7 @@ let fdRoot = kit.fdTmp('unit-lifecycle')
 let fpChild = path.join(fdRoot, 'child.mjs')
 
 
-//child.mjs之argv: fdLog n padLen mode(clear|natural) timeLimit(0為預設) waitReady(1為寫入前等worker READY)
+//child.mjs之argv: fdLog n padLen mode(clear|natural|block-clear) timeLimit(0為預設) waitReady(1為寫入前等worker READY); block-clear須waitReady並載入故障注入之preload
 let child = `let { default: WSyslog } = await import(${JSON.stringify(kit.urlSrcWSyslog)})
 let [fdLog, n, padLen, mode, timeLimit, waitReady] = process.argv.slice(2)
 n = parseInt(n, 10)
@@ -42,6 +42,10 @@ if (mode === 'natural') {
     }
 }
 let log = WSyslog({ fdLog, interval: 'day' })
+if (mode === 'block-clear') {
+    let { writeSync } = await import('fs')
+    log.on('writeError', (err) => writeSync(1, 'WERR ' + err.message + '\\n'))
+}
 if (waitReady === '1') {
     //以READY之實際狀態為前提, 不以固定毫秒代之(負載下worker啟動逾固定值時, 案名所稱之READY後實際測到的是READY前); 20秒僅為上限
     let t0 = Date.now()
@@ -50,11 +54,20 @@ if (waitReady === '1') {
     }
     console.log('READY-BEFORE-WRITE ' + Boolean(transport && transport.ready))
 }
+if (mode === 'block-clear') {
+    //令worker卡在無窮迴圈(test/fixtures/preload-ts-worker.mjs)並以其回報之事件確認已卡住, 其後之terminate即確定性使thread-stream發'error'
+    let blocked = new Promise((resolve) => transport.once('testBlocked', resolve))
+    let guard = setTimeout(() => {}, 20000)
+    transport.worker.postMessage({ code: 'TEST-BLOCK' })
+    await blocked
+    clearTimeout(guard)
+    console.log('BLOCKED')
+}
 let pad = 'x'.repeat(padLen)
 for (let k = 0; k < n; k++) {
     log.info({ event: 'lc', msg: 'm' + k, pad })
 }
-if (mode === 'clear') {
+if (mode === 'clear' || mode === 'block-clear') {
     let t = Date.now()
     await log.clear(timeLimit > 0 ? { timeLimit } : {})
     console.log('CLEAR-MS ' + (Date.now() - t))
@@ -101,6 +114,8 @@ describe('WSyslog lifecycle', function() {
             assert.ok(m, r.stdout)
             //主斷言: 未經逾時分支(clear不得卡在flush(cb)/ready而等到逾時才結束); 訊息所附毫秒僅供診斷
             assert.ok(!r.stderr.includes('w-syslog clear: timeout'), `clear經逾時分支結束(卡住, ${m[1]}ms): ${r.stderr}`)
+            //R25: await clear()之路徑(含相依放棄時, 由transport error通報)不印退出訊息
+            assert.ok(!r.stderr.includes(kit.msgExitLoss), `clear路徑不可印退出訊息: ${r.stderr}`)
             //過載(相依套件之end()已放棄, 資料遺失屬預期)時略過筆數斷言
             if (r.stderr.includes('end() took too long')) {
                 this.skip()
@@ -119,12 +134,15 @@ describe('WSyslog lifecycle', function() {
         assert.strict.equal(r.killed, false, `行程須自然退出(未於90秒內退出), stderr: ${r.stderr}`)
         assert.strict.equal(r.code, 0, `行程須以離開碼0退出, stderr: ${r.stderr}`)
         assert.ok(r.stderr.includes('lc-child end(): '), `自然退出路徑未經transport之end(), stderr: ${r.stderr}`)
-        //過載(相依套件之end()已放棄, 資料遺失屬預期)時略過筆數斷言
+        //過載(相依套件之end()已放棄, 資料遺失屬預期)時略過筆數斷言; 放棄時須有退出訊息(R25)
         if (r.stderr.includes('lc-child end(): end() took too long')) {
+            assert.ok(r.stderr.includes(kit.msgExitLoss), `end()放棄時須印退出訊息: ${r.stderr}`)
             this.skip()
         }
         let n = countLc(fdLog)
         assert.strict.equal(n, 20000, `筆數不足(${n}/20000), stderr: ${r.stderr}`)
+        //資料完整時不得出現退出訊息(R25)
+        assert.ok(!r.stderr.includes(kit.msgExitLoss), `不可誤報: ${r.stderr}`)
     })
 
     //timeLimit過小時逾時分支終止worker, 依規格可能遺失(以stderr註記), 故只斷言宿主存活與註記, 不斷言筆數
@@ -143,6 +161,24 @@ describe('WSyslog lifecycle', function() {
         assert.strict.equal(r.code, 0, `宿主不可被殺: ${r.stderr}`)
         assert.ok(r.stdout.includes('CLEAR-MS'), r.stdout)
         assert.ok(r.stderr.includes('w-syslog clear: timeout'), r.stderr)
+    })
+
+    //上兩案之terminate多半不使thread-stream發'error'(READY後案worker以0結束, READY前案僅偶發), 拿掉主緒之'error'監聽仍可能通過;
+    //本案以卡在無窮迴圈之worker與超過共享緩衝區(4MB)之資料, 使end()延後、terminate確定性使worker以非0結束而發'error', 無監聽即成未捕捉例外
+    it('R11: terminate引發之transport錯誤由主緒監聽接住(worker確定性卡住), 宿主存活並轉為writeError', async function() {
+        let fdLog = path.join(fdRoot, 'timeout-blocked')
+        let env = {
+            NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} --import=${new URL('./fixtures/preload-ts-worker.mjs', import.meta.url).href}`.trim(),
+            WSL_TEST_FAULT: 'block-on-message',
+        }
+        let r = await kit.runNode([fpChild, fdLog, '5', String(1024 * 1024), 'block-clear', '1', '1'], { timeout: 60000, env })
+        assert.ok(r.stdout.includes('BLOCKED'), `前提: worker須已卡住: ${r.stdout} ${r.stderr}`)
+        assert.strict.equal(r.code, 0, `宿主不可被殺: ${r.stderr}`)
+        assert.ok(r.stdout.includes('CLEAR-MS'), r.stdout)
+        assert.ok(r.stderr.includes('w-syslog clear: timeout'), r.stderr)
+        assert.ok(r.stderr.includes('w-syslog transport error: Error: the worker thread exited'), r.stderr)
+        assert.ok(r.stdout.includes('WERR the worker thread exited'), r.stdout)
+        assert.ok(!r.stderr.includes(kit.msgExitLoss), r.stderr)
     })
 
     it('R12、R24: timeZone無效時WSyslog()同步拋錯, 訊息為V19固定訊息且不含輸入值', function() {

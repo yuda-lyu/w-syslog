@@ -15,6 +15,10 @@ let fdRepo = fileURLToPath(new URL('../../', import.meta.url))
 let urlSrcWSyslog = pathToFileURL(path.join(fdRepo, 'src', 'WSyslog.mjs')).href
 
 
+//msgExitLoss, 行程結束中未能確認寫出完成時之固定訊息(規則帳本R25; 逐字釘住, 與src/WSyslog.mjs之MSG_EXIT_LOSS一致)
+let msgExitLoss = 'w-syslog: process is exiting before all logs were confirmed written, some logs may be lost; await log.clear() before the process ends'
+
+
 //externalDownstream, 與四個w-web-*之toolg/gDistRollup.mjs相同之external(不含module與worker_threads, 由rollup視為無法解析之external)
 let externalDownstream = ['@hapi/hapi', '@hapi/inert', 'path', 'fs', 'stream', 'events', 'url', 'pino']
 
@@ -201,6 +205,7 @@ function hasMsg(fdLog, msg) {
 export default {
     fdRepo,
     urlSrcWSyslog,
+    msgExitLoss,
     externalDownstream,
     fdTmp,
     rmrf,

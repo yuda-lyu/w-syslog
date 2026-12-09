@@ -93,7 +93,7 @@ fs.rmSync(fdLog, { recursive: true, force: true })
 ## Usage
 - ES module: `import WSyslog from 'w-syslog'` or `import WSyslog from 'w-syslog/src/WSyslog.mjs'`.
 - CommonJS: `const WSyslog = require('w-syslog')` (`main` is `dist/w-syslog.umd.js`).
-- Call `await log.clear()` before the process exits to make sure all logs are written. Without `clear()`, pino's exit hook writes the remaining logs on a normal exit or `process.exit()`, but not when the process is killed by a signal or terminated forcibly, so long-running services should `await log.clear()` in their `SIGINT`/`SIGTERM` handlers.
+- Call `await log.clear()` before the process exits to write the remaining logs. Without `clear()`, pino's exit hook writes them on a normal exit or `process.exit()`, but each of its two steps (`flushSync()` and `end()`) waits for the log worker for at most about 10 seconds, and it does not run when the process is killed by a signal or terminated forcibly, so long-running services should `await log.clear()` in their `SIGINT`/`SIGTERM` handlers. Neither way guarantees that every record was written, see Incomplete writes.
 - Do not call any log method after calling `clear()`: a call made while `clear()` is still pending is not written and emits `writeError`, and a call made after `clear()` has resolved makes the host process throw.
 - Every logger instance should be cleared; an instance discarded without `clear()` keeps its worker.
 
@@ -123,6 +123,28 @@ log.on('writeError', (err) => {
 })
 ```
 - If `clear()` times out (`opt.timeLimit`, default 60000 ms, see Options), the worker is terminated, logs not yet written may be lost, and a notice is written to stderr.
+
+### Incomplete writes
+A resolved `clear()` is not a guarantee that every record reached the log file. Records can be missing in these cases, so listen to `writeError` before calling `clear()` if you need to know:
+
+| Case | What you see |
+|---|---|
+| The log worker can not finish within the 10 seconds thread-stream waits for it (overloaded machine, very slow disk, a worker that has not started yet) | With `clear()`: stderr `w-syslog transport error: ...` and a `writeError` (for example `end() took too long (10s)`). On exit without `clear()`: the exit notice below. |
+| `opt.timeLimit` of `clear()` expires | stderr `w-syslog clear: timeout, worker terminated, some logs may be lost` (a `writeError` may follow). |
+| A write fails | stderr `w-syslog formatter error: ...` and a `writeError`, also when `clear()` is called or the process exits right after the failed write. Records written to the same file after the failure and before it is reopened are dropped without a further report. |
+
+**Exit notice.** When the process is exiting (it ends by itself or calls `process.exit()`) and w-syslog can not confirm that everything was written, it writes this fixed line to stderr, synchronously and at most once per logger:
+
+```alias
+w-syslog: process is exiting before all logs were confirmed written, some logs may be lost; await log.clear() before the process ends
+```
+
+- It is printed when thread-stream gives up waiting for the log worker, when a log method is called after the exit hook has already closed the transport (this can happen in a `process.on('exit')` handler added after the logger was created, depending on whether the log worker was ready), or when a log method is called on a logger that was created inside an `'exit'` handler (such a logger gets no exit hook).
+- "Not confirmed" does not prove that records are missing. The line contains no log content and w-syslog does not change the exit code.
+- Nothing can be printed when the process is killed by a signal or terminated forcibly.
+- Nothing is printed either when an `'exit'` listener added before the logger calls `process.exit()`: the exit hooks after it, including the one that writes the remaining logs, never run.
+- A write failure that the main thread has not received before the exit is reported during the `'exit'` event: its stderr line (with the error message only) is written synchronously, and its `writeError` is emitted after the exit hooks that write the remaining logs. The listener is called synchronously, so only synchronous work done in it (for example `fs.writeFileSync`) takes effect, and calling `process.exit()` there skips the `'exit'` listeners added later. Every pending failure is reported; only the latest 8 keep their details, and the number of earlier ones is written as `w-syslog: N earlier formatter errors not shown`.
+- The exit-time report needs a `formatter.mjs` of the same or a newer version: a newer bundled `WSyslog` that resolves an older installed `w-syslog/src/formatter.mjs` stays silent about a failure right before the exit.
 
 ## Run statistics
 `log.getStats()` returns a snapshot of what has been logged since the logger was created or since the last `log.resetStats()`, so a batch program can tell at the end of a round whether anything went wrong and why, without wrapping the logger. The statistics live in memory only, are independent of the log files, and do not change what is written or which events are emitted. They are still available after `clear()`.
@@ -165,7 +187,7 @@ if (st.errorCount > 0) {
 - If `fdLog` is a symlink or junction, `cleanLogs` follows it and deletes old files according to `numKeep`.
 
 ## Breaking changes
-Next release. Inputs that used to be accepted silently are now rejected or read differently; valid inputs behave as before, apart from the file names in the daylight-saving case, the two message items and the `msg` written for an `Error` value near the end of this list (compared old against new over a corpus of 58 valid option sets when the options were changed to be read strictly: the output trees, the files left after a cleanup and the `'delete'` events are identical).
+Next release. Inputs that used to be accepted silently are now rejected or read differently; valid inputs behave as before, apart from the file names in the daylight-saving case, the two message items, the `msg` written for an `Error` value and what comes with the two new failure reports (the last four items of this list) (compared old against new over a corpus of 58 valid option sets when the options were changed to be read strictly: the output trees, the files left after a cleanup and the `'delete'` events are identical).
 - `opt.fdLog` given but not a non-empty string without NUL (a number, an object, `''`, a string containing NUL, ...) now throws (`invalid opt.fdLog: ...`) instead of falling back to `'./_logs'`. `fdLog` is a write and delete target, so a wrong value is no longer redirected to the default folder.
 - `opt.timeZone` given but not a valid IANA time zone name (a number, `''`, ...) now throws instead of using the system time zone. A name `Intl.DateTimeFormat` rejects already threw; its message changed from `w-syslog: invalid timeZone[<value>]` to the fixed text above, which does not contain the value.
 - `opt.numKeep` given but not a positive integer now throws (`invalid opt.numKeep: must be a positive integer`) instead of falling back to 365 or 365 * 24. This includes `0`, negative numbers, decimals, `'abc'`, and values that used to be accepted by accident: `Infinity` (it meant "never delete"; pass a large integer instead), `'0x10'` and other non-decimal strings, integers beyond the safe range.
@@ -178,6 +200,10 @@ Next release. Inputs that used to be accepted silently are now rejected or read 
 - The `message` of a `writeError` that comes from the log writer is now taken with wsemi `getErrorMessage`: unchanged for `Error` objects (including the text of system errors); a thrown value that is not an `Error` is shown as its text or JSON (for example `{"a":1}`) instead of `[object Object]`.
 - The message thrown when `fdLog` can not be created no longer contains the path: it changed from `w-syslog: can not create fdLog[<path>]` to `w-syslog: can not create fdLog (code <system error code>)` (or `(exists and is not a folder)` when the path exists and is not a folder). Code that matched the old text should match the prefix `w-syslog: can not create fdLog` instead.
 - When the second argument of a log method, or the `msg` field of the logged object, is an `Error` object, the line written to the log file now has `"msg":"<message>"` (the `message` string; `""` when `message` is not a string or reading it throws). Before, pino wrote `"msg":{}` (`JSON.stringify` of an `Error` has no enumerable field), so the error text was missing from the log file while `getStats().recent[].msg` already held it; the two now agree. Every other value is written exactly as before, and so is an `Error` given as the first argument (written under `err`, with its message as `msg`). An `Error` from another realm (for example a `vm` context) is not an `instanceof Error` and is written as before. Code that read this `msg` as an object (`{}`) should read the string instead.
+- New stderr line at exit: when the process ends without `clear()` and w-syslog can not confirm that all logs were written, one fixed line is written to stderr (see Incomplete writes). Before, the records were lost with exit code 0 and nothing on stderr. Nothing new is printed when the writes complete.
+- `writeError` (and the `w-syslog formatter error` line) now also reports a write failure that is immediately followed by `clear()` or by the end of the process, which used to be silent. At the end of a process the listener is called synchronously during the `'exit'` event.
+- The `w-syslog formatter error` line is now written by the main thread to `process.stderr` (same text), no longer by the log worker, so one failure is printed once.
+- The first logger adds two `'exit'` listeners to `process` and raises `process.setMaxListeners` by the same two (left alone when it is `0`), so Node's `MaxListenersExceededWarning` appears at the same number of loggers as before.
 
 ## Documentation
 To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-syslog/WSyslog.html).
