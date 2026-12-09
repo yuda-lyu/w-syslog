@@ -23,6 +23,28 @@ function writePkg(fd, name) {
 }
 
 
+//assertNotPkgRoot, 建立「上一層package.json內容為c(null為資料夾)且同層有誘餌formatter.mjs」之佈局, 斷言判否而改經cwd解析, 不採用誘餌
+//真正之w-syslog只放在獨立之cwd下(不放在fd/node_modules): 上一層之package.json為壞JSON時, Node自身之require.resolve讀到它即拋錯而使resolveFromSelf失效,
+//故一律斷言經resolveFromCwd解析到該處, 且不得採用fd/src/formatter.mjs(同層之誘餌)
+function assertNotPkgRoot(tag, label, c) {
+    let fd = path.join(fdRoot, tag)
+    if (c === null) {
+        fs.mkdirSync(path.join(fd, 'package.json'), { recursive: true })
+    }
+    else {
+        writeFile(path.join(fd, 'package.json'), c)
+    }
+    writeFile(path.join(fd, 'dist', 'app.umd.js'))
+    writeFile(path.join(fd, 'src', 'formatter.mjs')) //誘餌: 同層之同名檔不可被採用
+    let fdCwd = path.join(fdRoot, `${tag}-cwd`)
+    writePkg(path.join(fdCwd, 'node_modules', 'w-syslog'), 'w-syslog')
+    writeFile(path.join(fdCwd, 'node_modules', 'w-syslog', 'src', 'formatter.mjs'))
+    let r = resolveFormatter({ fpSelf: path.join(fd, 'dist', 'app.umd.js'), cwd: fdCwd })
+    assert.strict.equal(r.by, 'resolveFromCwd', `[${label}]不得判為套件根`)
+    assert.strict.equal(r.fp, path.join(fdCwd, 'node_modules', 'w-syslog', 'src', 'formatter.mjs'), `[${label}]`)
+}
+
+
 describe('WSyslog resolveFormatter', function() {
 
     before(function() {
@@ -53,6 +75,16 @@ describe('WSyslog resolveFormatter', function() {
         assert.strict.equal(r.by, 'pkgRoot')
     })
 
+    it('(a) 上一層之package.json以BOM開頭且name為w-syslog: 依去BOM後之內容判為套件根(與Node require讀JSON一致, wsemi 1.9.111起), 取同層之src/formatter.mjs', function() {
+        let fd = path.join(fdRoot, 'a-bom')
+        writeFile(path.join(fd, 'package.json'), '\u{FEFF}' + JSON.stringify({ name: 'w-syslog', version: '0.0.0' }))
+        writeFile(path.join(fd, 'src', 'WSyslog.mjs'))
+        writeFile(path.join(fd, 'src', 'formatter.mjs'))
+        let r = resolveFormatter({ fpSelf: path.join(fd, 'src', 'WSyslog.mjs'), cwd: fdRoot })
+        assert.strict.equal(r.by, 'pkgRoot')
+        assert.strict.equal(r.fp, path.join(fd, 'src', 'formatter.mjs'))
+    })
+
     it('(b) 被下游打包: 上一層非w-syslog套件根時不採用同層之同名檔, 改由本模組位置模組解析', function() {
         let fd = path.join(fdRoot, 'b-downstream')
         writePkg(fd, 'other-app')
@@ -65,11 +97,11 @@ describe('WSyslog resolveFormatter', function() {
         assert.strict.equal(r.by, 'resolveFromSelf')
     })
 
-    it('(b) 上一層之package.json無法判為w-syslog(空檔、非JSON、BOM開頭、JSON為null/陣列/字串/數字、name缺或非字串或不同、package.json為資料夾)時皆不採用同層之同名檔', function() {
+    it('(b) 上一層之package.json無法判為w-syslog(空檔、非JSON、JSON為null/陣列/字串/數字、name缺或非字串或不同、package.json為資料夾)時皆不採用同層之同名檔', function() {
+        //BOM開頭者不在此列: wsemi fsReadJson自1.9.111起去掉檔首之BOM再解析(同Node require讀JSON), 依去BOM後之內容判定, 見下兩案
         let contents = [
             ['空檔', ''],
             ['非JSON', '{'],
-            ['BOM開頭', '\u{FEFF}{"name":"w-syslog"}'],
             ['null', 'null'],
             ['陣列', '[{"name":"w-syslog"}]'],
             ['字串', '"w-syslog"'],
@@ -83,25 +115,13 @@ describe('WSyslog resolveFormatter', function() {
             ['name為其他', '{"name":"w-syslog-x"}'],
         ]
         contents.push(['package.json為資料夾', null])
-        //真正之w-syslog只放在獨立之cwd下(不放在fd/node_modules): 上一層之package.json為壞JSON時, Node自身之require.resolve讀到它即拋錯而使resolveFromSelf失效,
-        //故各變體一律斷言經resolveFromCwd解析到該處, 且不得採用fd/src/formatter.mjs(同層之誘餌)
         contents.forEach(([label, c], i) => {
-            let fd = path.join(fdRoot, `b-bad-${i}`)
-            if (c === null) {
-                fs.mkdirSync(path.join(fd, 'package.json'), { recursive: true })
-            }
-            else {
-                writeFile(path.join(fd, 'package.json'), c)
-            }
-            writeFile(path.join(fd, 'dist', 'app.umd.js'))
-            writeFile(path.join(fd, 'src', 'formatter.mjs')) //誘餌: 同層之同名檔不可被採用
-            let fdCwd = path.join(fdRoot, `b-bad-${i}-cwd`)
-            writePkg(path.join(fdCwd, 'node_modules', 'w-syslog'), 'w-syslog')
-            writeFile(path.join(fdCwd, 'node_modules', 'w-syslog', 'src', 'formatter.mjs'))
-            let r = resolveFormatter({ fpSelf: path.join(fd, 'dist', 'app.umd.js'), cwd: fdCwd })
-            assert.strict.equal(r.by, 'resolveFromCwd', `[${label}]不得判為套件根`)
-            assert.strict.equal(r.fp, path.join(fdCwd, 'node_modules', 'w-syslog', 'src', 'formatter.mjs'), `[${label}]`)
+            assertNotPkgRoot(`b-bad-${i}`, label, c)
         })
+    })
+
+    it('(b) 上一層之package.json以BOM開頭但name為其他: 去BOM後仍判否, 不採用同層之同名檔', function() {
+        assertNotPkgRoot('b-bom-other', 'BOM開頭且name為其他', '\u{FEFF}' + JSON.stringify({ name: 'other-app', version: '0.0.0' }))
     })
 
     it('(c) bundle不在任何含w-syslog之node_modules樹下: 由cwd模組解析', function() {

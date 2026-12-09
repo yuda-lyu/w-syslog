@@ -16,7 +16,10 @@ describe('WSyslog', function() {
         log.warn({ event: 'monitor-memory', msg: 'usage-high', ratio: 85.4 })
         log.error({ event: 'crash', msg: 'db connection', code: 500 })
 
-        await log.clear() //顯式關閉, 保證殘餘log已全數寫出
+        //clear呼叫transport.end()(內含flushSync)並等worker退出('close')才resolve, 一般情形下殘餘log已寫出; 但不保證落盤完整:
+        //相依thread-stream之end()等worker消化至多10秒即放棄(資料量大且機器過載時遺失, 仍經'close'收尾), 逾timeLimit則終結worker而仍resolve(規則帳本R9);
+        //本案僅3筆, 不受影響
+        await log.clear()
 
         let vpfs = w.fsTreeFolder('./_logs', { levelLimit: 1 })
         // console.log('vpfs', vpfs)

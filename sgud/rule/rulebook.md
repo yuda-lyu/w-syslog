@@ -13,6 +13,7 @@
 - 修訂:2026-12-07 sl916b(第 916 項續,主控裁定①②):R23 規則三補「`Error` 物件為第 2 引數或 `msg` 值時,log 檔寫出與統計之 `msg` 一致,皆為其 `message` 字串」——`src/WSyslog.mjs` 新增 `errMsgText`(`toText` 之 Error 分支與寫出共用)與 pino 之 `serializers.msg`(`serializeMsg`),修寫出為 `{}` 之內容遺失;K14 由「待裁示之既有行為」改為已解決(§四、§五);README 範例輸出之作者主機名稱改為中性名稱(去識別,README、`g.mjs`、`src/WSyslog.mjs` JSDoc、生成之 `docs/`);`src/WSyslog.mjs` 行號 ≥101 者 +23,§三逐列重核。
 - 修訂:2026-12-09 sl1209(第 1027 項):只改測試——R10 之筆數判準比照 R9(相依之 `end()` 放棄時 pending),同類之固定秒數判準兩處改為事件或完成路徑;新增 K15、K16(待裁示);`src/` 未動。
 - 修訂:2026-12-09 sk1209(第 1029 項,承 K15、K16):新增 R25(行程結束時之可觀察性:固定之 stderr 訊息、寫檔失敗之同步補發);R8 新增規則五(寫入與結束回呼之失敗亦回報、每一內層串流只回報一次);R11 補確定性之觸發案;K15、K16 改為已處理(殘留限制見 §四);`src/WSyslog.mjs`、`src/formatter.mjs` 位移,§三行號逐列重核。同日外審後:R25 增規則五～七(stderr 單一出口、補發排在寫出之後、監聽器上限門檻),規則四改為逐次通報(最近 8 次),建立於 `'exit'` 內之實例納入規則二。
+- 修訂:2026-12-09 sk1209b(第 1046 項):跟隨 wsemi 1.9.111 之 `fsReadJson` 去 BOM——R4 之「BOM 開頭」自判否之列移出、改為依去 BOM 後之內容判定,測試補 2 案;只改測試與文字(含 `test/unit-basic.test.mjs` 之 `clear()` 註解改為與實際保證相符),`src/` 未動。
 - 盤點指令一律用 `git grep`(本機無 `rg` 執行檔);站點狀態:**已套 / 未套 / 刻意不套**(附理由)。
 - 類別:**本套件在每一種使用方式下都能載入並正確寫出 log**(ESM 匯入 src、CJS `require` main、ESM 以套件名匯入、被下游以 w-package-tools rollupFile 打包),含 transport 目標檔解析、log 資料夾、`clear()`、行程結束之寫出、失敗時之表現。
 
@@ -59,11 +60,11 @@
 
 ### R4 transport 目標(formatter)之解析順序與失敗訊息
 
-- 規則:依序 (a) 本模組上一層為 w-syslog 套件根(以 wsemi `fsReadJson` 讀其 `package.json`〔2026-12-07 sl916 起;缺檔、無法讀取、非有效 JSON〔含 BOM 開頭〕、JSON 非物件、`name` 缺或非字串或不全等於 `'w-syslog'` 者皆判為否〕之 `name === 'w-syslog'`)→ `<根>/src/formatter.mjs`;(b) `createRequire(本模組路徑).resolve('w-syslog/src/formatter.mjs')`;(c) 同上以 `path.join(cwd, 'index.js')` 為基準;(d) 皆失敗 → 拋 Error,訊息含已試位置與「打包時 pino 須 external、w-syslog 須已安裝」之指引。
+- 規則:依序 (a) 本模組上一層為 w-syslog 套件根(以 wsemi `fsReadJson` 讀其 `package.json`〔2026-12-07 sl916 起;缺檔、無法讀取、非有效 JSON、JSON 非物件、`name` 缺或非字串或不全等於 `'w-syslog'` 者皆判為否;**BOM 開頭者依去 BOM 後之內容判定**〔2026-12-09 sk1209b,wsemi 1.9.111 起 `fsReadJson` 去掉檔首之 U+FEFF 再解析,與 Node `require` 讀 JSON 一致〕:去 BOM 後 `name` 為 `'w-syslog'` 者判為套件根,否則判否〕之 `name === 'w-syslog'`)→ `<根>/src/formatter.mjs`;(b) `createRequire(本模組路徑).resolve('w-syslog/src/formatter.mjs')`;(c) 同上以 `path.join(cwd, 'index.js')` 為基準;(d) 皆失敗 → 拋 Error,訊息含已試位置與「打包時 pino 須 external、w-syslog 須已安裝」之指引。
 - 規則:首次 `WSyslog()` 時解析並快取;解析失敗不快取;不得於模組載入時解析。
 - 理由:以自身套件名解析在本 repo 內必 `MODULE_NOT_FOUND`(無 `exports` 不能自我參照),故 (a) 必須在前;(a) 驗 name 以免下游 dist 旁恰有同名檔時誤用;(b)(c) 涵蓋被下游打包(本模組位置即下游 bundle)。
 - 站點:`src/resolveFormatter.mjs`(新)、`src/WSyslog.mjs` 之呼叫與快取。
-- 測試:`test/unit-resolveFormatter.test.mjs`(各分支與失敗訊息、載入時不解析、上一層 `package.json` 無法判為本套件之 15 種變體〔空檔、非 JSON、BOM 開頭、JSON 為 null/陣列/字串/數字、`name` 缺/為數字/null/陣列/含尾端空白/大小寫不同/為其他、`package.json` 為資料夾〕皆不採用同層之同名誘餌檔而改經 cwd 解析)。該案於改前與改後皆綠(SL5 為行為保持之改寫,與 `JSON.parse`＋`try/catch` 之判定等價),屬回歸防線;其鑑別力以變異驗證(`isPkgRoot` 恆回 true 即轉紅)。
+- 測試:`test/unit-resolveFormatter.test.mjs`(各分支與失敗訊息、載入時不解析、上一層 `package.json` 無法判為本套件之 14 種變體〔空檔、非 JSON、JSON 為 null/陣列/字串/數字、`name` 缺/為數字/null/陣列/含尾端空白/大小寫不同/為其他、`package.json` 為資料夾〕皆不採用同層之同名誘餌檔而改經 cwd 解析;BOM 開頭之兩案〔2026-12-09 sk1209b〕:BOM 開頭且 `name` 為 `w-syslog` 判為套件根〔`by` 為 `pkgRoot`、採用同層 `src/formatter.mjs`〕,BOM 開頭且 `name` 為其他判否〔同上改經 cwd 解析〕)。無法判定之 14 種變體於 SL5 改寫前後皆綠(行為保持之改寫,與 `JSON.parse`＋`try/catch` 之判定等價),屬回歸防線;原「BOM 開頭」變體於 wsemi 1.9.111 起不再判否(`fsReadJson` 去 BOM),已自該案移出並以上述兩案取代;其鑑別力以變異驗證(`isPkgRoot` 恆回 true 即轉紅;`fsReadJson` 不去 BOM 即 BOM 開頭且 `name` 為 `w-syslog` 案轉紅)。
 
 ### R5 pino 一律不被打包
 
@@ -194,7 +195,7 @@
 - 規則:wsemi 1.9.80 起 `fsTreeFolder` 等列舉函數之第 2 參數為 opt 物件,**未給 `opt.levelLimit` 即窮舉全部層級**(舊版省略為只列第 1 層),給數字拋 `invalid opt: must be an object`。本庫 log 檔由 formatter 以 `path.join(fdLog, '<timeKey>.log')` 直接置於 fdLog 下、無子資料夾,範例與測試取 log 檔時一律寫 `{ levelLimit: 1 }`(保持只列第 1 層之語意),不給第 2 參數、不給數字。
 - 本庫 `src/` 之執行碼不呼叫 wsemi 之列舉函數(0 處),只有 JSDoc 範例、README、根目錄範例與測試。
 - 盤點:`git grep -nE "\b(fsTreeFolder|fsTreeFolderWithHash|fsGetFilesInFolder|fsGetFilesWithHashInFolder|fsGetFoldersInFolder)(Core)?\s*\(" -- . ':!dist' ':!docs'`(判準:每處第 2 參數皆為 `{ levelLimit: 1 }`)。
-- 站點全集(2026-11-26,`src/WSyslog.mjs` 行號 2026-12-07 sl916b 重核):`src/WSyslog.mjs:249`(JSDoc 範例)、`README.md:38`、`g.mjs:20`、`test/unit-basic.test.mjs:21`、`test/unit-clear.test.mjs:80`,皆已套。
+- 站點全集(2026-11-26,`src/WSyslog.mjs` 行號 2026-12-07 sl916b 重核):`src/WSyslog.mjs:249`(JSDoc 範例)、`README.md:38`、`g.mjs:20`、`test/unit-basic.test.mjs:24`、`test/unit-clear.test.mjs:80`,皆已套。
 - 測試:`test/unit-basic.test.mjs`、`test/unit-clear.test.mjs`(列舉後以第 1 項為 log 檔讀回內容並逐行比對)。
 
 ### R23 本輪統計(`getStats()`、`resetStats()`)只存於記憶體,不改變寫出與事件,輸出通道遮憑證,記憶體有界(2026-11-30 sw740,使用端提議 Gitea #244)
@@ -274,7 +275,7 @@
 | R19 | `src/WSyslog.mjs:431`(`writeError`)、:567(`'delete'`)、:730(等級事件,`wrap` 經 :744-749 套六等級);文件站點 `src/WSyslog.mjs:283`(JSDoc)、`README.md`〈Errors〉;盤點 `emit('error'` 0 筆 | 已套 |
 | R20 | 首次清理 `src/WSyslog.mjs:583-586`(唯一一處 `setImmediate` 排程,其內 :585 為 src 唯一之 `cleanLogs()` 呼叫);每小時 :589-591;`stopAutoClean` :595-601(`clearImmediate` 與 `clearInterval` 只在此);clear 開頭 :611 呼叫一次;fin 內已無 `clearInterval`;文件站點 `src/WSyslog.mjs:283`、`README.md`〈Notes〉 | 已套 |
 | R21 | `src/WSyslog.mjs:283`(JSDoc,clear 進行中/完成後)、:604-605(clear 之註解);`README.md`〈Usage〉 | 已套 |
-| R22 | `src/WSyslog.mjs:305`(JSDoc 範例)、`README.md:55`、`g.mjs:20`、`test/unit-basic.test.mjs:21`、`test/unit-clear.test.mjs:80`(皆 `{ levelLimit: 1 }`) | 已套 |
+| R22 | `src/WSyslog.mjs:305`(JSDoc 範例)、`README.md:55`、`g.mjs:20`、`test/unit-basic.test.mjs:24`、`test/unit-clear.test.mjs:80`(皆 `{ levelLimit: 1 }`) | 已套 |
 | R24 | `src/WSyslog.mjs:101-103`(`isTimeZone`)、:39-40(`CLEAR_TIME_LIMIT_*`)、:119-129(`msgCreateFail`)、:325(`getOptReader`)、:328-332(fdLog)、:336(timeZone)、:339(numKeep 之 `rd.strictInt`)、:342(interval)、:344-348(numKeep 之預設)、:374-377(fdLog 不可建立之訊息)、:614-615(clear 之 `timeLimit`);文件站點 JSDoc :274-283、`README.md`〈Options〉、〈Breaking changes〉 | 已套(逐鍵表見 R24 規則一) |
 | R23 | `src/WSyslog.mjs:132-267`(`STATS_*` 常數、`cutText`、`errMsgText` :157-165、`serializeMsg` :168-177、`toText`、`maskText`、`pickEventMsg`、`snapIgnoreEvents`);:541(`pino({ serializers: { msg: serializeMsg } }, transport)`,K14);:350-362(兩個 opt 鍵之讀取,共用 R24 之 `rd`);:667-716(`resetStats`、`recordStats`、`getStats`);:728(`wrap` 內先於 `ev.emit` 呼叫);:752-753(`ev.getStats`、`ev.resetStats`);文件站點 JSDoc :279-283、:297-301、`README.md`〈Run statistics〉 | 已套 |
 | R25 | `src/WSyslog.mjs:43-97`(`FAIL_SAB_*`、`MSG_EXIT_LOSS`、`markExit`、`relayTail`、`keepRelayLast`、`writeStderrSync`)、:382-390(`markExit()`、`bornExiting`、`sabFail`)、:412(options)、:423-424(`keepRelayLast`)、:451-459(`onFormatterError`)、:465-532(`noticeLoss`、`relayFail`、`checkExit`、兩個方法之包裝)、:738-740(`wrap` 內遲到紀錄);`src/formatter.mjs:22-53`(共享記憶體格式、`recordFail`)、:56-67(`textErr`)、:73-96(`report`);文件站點 `src/WSyslog.mjs:283`(JSDoc)、`README.md`〈Errors〉之 Incomplete writes、〈Breaking changes〉 | 已套 |
@@ -289,7 +290,7 @@
 | `test/unit-timeZone.test.mjs`(原 timeZone) | timeZone 檔名(真實時間) | 2 |
 | `test/unit-timeZoneDst.test.mjs` | R12 規則二(日期鍵與系統時區及其夏令時間無關:子程序以 `env.TZ` 指定系統時區、假時鐘、`test/fixtures/dst-key.mjs`;春季空窗 hr/day、秋季重複小時、與系統時區相同、未給、系統無夏令、Pacific/Apia 跳日、系統 6 種 × timeZone 7 種之格網、無效 timeZone 直呼 formatter 拋錯、`isTimeZone` 接受者必建得出鍵) | 10 |
 | `test/unit-bundle.test.mjs` | R1、R2、R3(靜態);建置(R5、R7:副本執行 `toolg/gDistRollup.mjs` 之離開碼/警告、產出檔名、external);U2~U9;R4/R16(解析落點);R25、R8 規則五於打包版(退出訊息、結束中之寫檔失敗) | 18 |
-| `test/unit-resolveFormatter.test.mjs` | R4 (a)~(d)、載入時不解析、上一層 `package.json` 無法判為本套件之 15 種變體不採用同層同名檔(`isPkgRoot` 之 `fsReadJson` 判定,2026-12-07 sl916) | 7 |
+| `test/unit-resolveFormatter.test.mjs` | R4 (a)~(d)、載入時不解析、上一層 `package.json` 無法判為本套件之 14 種變體不採用同層同名檔(`isPkgRoot` 之 `fsReadJson` 判定,2026-12-07 sl916)、BOM 開頭依去 BOM 後之內容判定之 2 案(2026-12-09 sk1209b) | 9 |
 | `test/unit-fdLog.test.mjs` | R8(不可建立〔含固定訊息不回顯路徑 2 案,R24;注入錯誤碼驗 SL4 白名單兩向 1 案〕、被刪重建、換成檔案、`writeError` 事件、無人監聽)、R12、R14、R15、R17、R19(失敗不觸發 `'error'`、各等級方法只觸發同名事件) | 11 |
 | `test/unit-lifecycle.test.mjs` | R9、R10、R11、R12(timeZone 無效之 V19 固定訊息,R24) | 7 |
 | `test/unit-exit.test.mjs` | R25、R8 規則五、R6(K15 退出訊息:放棄時出現、資料完整時不出現、不重複通報、監聽器上限門檻;K16 寫檔失敗之通報、逐次、單一出口與去重、任一端舊版) | 31 |
