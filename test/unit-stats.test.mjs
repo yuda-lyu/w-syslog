@@ -364,22 +364,22 @@ describe('WSyslog 本輪統計(getStats、resetStats)', function() {
         })
     })
 
-    it('R23(K4、V9、V11): statsIgnoreEvents之元素檢測時只讀一次, 以檢測時之副本使用(不因之後元素變動或存取器回傳不同值而改變), 不改寫呼叫端之opt', async function() {
+    it('R23(K4、V9、V11): statsIgnoreEvents以檢測時之副本使用(不因之後元素變動而改變), 元素為存取器者不呼叫之而整個視為未給, 不改寫呼叫端之opt', async function() {
         let reads = 0
         let arr = ['a']
         Object.defineProperty(arr, 0, {
             get() {
                 reads++
-                return reads === 1 ? 'ev-x' : 7
+                return 'ev-x'
             },
             enumerable: true,
             configurable: true,
         })
-        await use('ignore-toctou', { statsKeep: '2', statsIgnoreEvents: arr }, (log) => {
+        await use('ignore-accessor', { statsKeep: '2', statsIgnoreEvents: arr }, (log) => {
             log.error({ event: 'ev-x', msg: 'a' })
             log.error({ event: 'ev-x', msg: 'b' })
-            assert.strict.equal(reads, 1, '元素只讀一次')
-            assert.strict.equal(log.getStats().errorCount, 0, '以檢測時所讀之值使用')
+            assert.strict.equal(reads, 0, '元素之存取器不得被呼叫')
+            assert.strict.equal(log.getStats().errorCount, 2, '含存取器元素者整個視為未給(寧多計失敗, 不漏計)')
         })
 
         let list = ['ev-a']

@@ -1,7 +1,7 @@
-import fs from 'fs'
 import path from 'path'
 import { createRequire } from 'module'
 import get from 'lodash-es/get.js'
+import fsExists from 'wsemi/src/fsExists.mjs'
 import fsReadJson from 'wsemi/src/fsReadJson.mjs'
 
 
@@ -45,7 +45,7 @@ function resolveFormatter(opt = {}) {
     //(a) 本模組上一層為本套件根
     let fdRoot = path.dirname(path.dirname(fpSelf))
     let fpRoot = path.join(fdRoot, 'src', 'formatter.mjs')
-    if (isPkgRoot(fdRoot) && fs.existsSync(fpRoot)) {
+    if (isPkgRoot(fdRoot) && fsExists(fpRoot)) {
         return { fp: fpRoot, by: 'pkgRoot' }
     }
     tried.push(`package root of ${fpSelf}`)

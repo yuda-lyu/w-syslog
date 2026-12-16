@@ -28,7 +28,7 @@
 - formatter 外層 Writable 之 `'error'` 監聽擋不住崩潰:thread-stream worker 另監聽 destination 之 error 並升級為主緒 `'error'`(`thread-stream/lib/worker.js:172-183`)。唯一匯流點是主緒 transport 之 `'error'`。
 - 無效 timeZone(`Asia/Taipe`、`UTC+8`)在 worker 內才 RangeError → 殺宿主;要在 `WSyslog()` 以 `Intl.DateTimeFormat` 同步驗證。
 - pino 對非 `file://` 之 target 以 `'file://'+字串` 相接未編碼(`pino/lib/transport-stream.js:16`),路徑含 `%zz` 即 URIError;target 一律傳 `pathToFileURL(fp).href`。
-- wsemi `fsIsFolder` 以 lstat 判定,junction/symlink 回 false → cleanLogs 永遠略過(numKeep 失效);資料夾判定改 `fs.statSync().isDirectory()`。
+- wsemi `fsIsFolder` 以 lstat 判定,junction/symlink 回 false → cleanLogs 永遠略過(numKeep 失效);資料夾判定改 `fs.statSync().isDirectory()`。(2026-12-15:wsemi 已有 `followLink`,改為 `fsIsFolder(fd, { followLink: true })`,見 R14。)
 - 同一 fdLog 被 2 個實例各寫 20000 行(~300B/行)會撕裂 2 行;3000 行不會。fdLog 要每實例專用。
 - 繞道或修法之「無效」結論要看實驗前提:複審曾以「等 ready 後再 flushSync+end」判定繞道無效,但 bug 正是 ready 不來,實驗不成立。
 

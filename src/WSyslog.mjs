@@ -8,12 +8,14 @@ import isstr from 'wsemi/src/isstr.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import chkPath from 'wsemi/src/chkPath.mjs'
+import chkValues from 'wsemi/src/chkValues.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import getDiagBriefErr from 'wsemi/src/getDiagBriefErr.mjs'
 import maskDiagText from 'wsemi/src/maskDiagText.mjs'
 import date2strTZ from 'wsemi/src/date2strTZ.mjs'
 import fsCreateFolder from 'wsemi/src/fsCreateFolder.mjs'
 import fsExists from 'wsemi/src/fsExists.mjs'
+import fsIsFolder from 'wsemi/src/fsIsFolder.mjs'
 import pino from 'pino'
 import resolveFormatter from './resolveFormatter.mjs'
 
@@ -103,14 +105,9 @@ let isTimeZone = (v) => {
 }
 
 
-//isFolder, 資料夾判定須跟隨junction/symlink(規則帳本R14), wsemi之fsIsFolder以lstat判定, 連結回false
+//isFolder, 資料夾判定須跟隨junction/symlink(規則帳本R14), 故須給followLink(wsemi fsIsFolder之預設對連結回false)
 let isFolder = (fd) => {
-    try {
-        return fs.statSync(fd).isDirectory()
-    }
-    catch (err) {
-        return false
-    }
+    return fsIsFolder(fd, { followLink: true })
 }
 
 
@@ -250,20 +247,13 @@ let pickEventMsg = (args) => {
 }
 
 
-//snapIgnoreEvents, opt.statsIgnoreEvents之檢測與快照: 須為至多STATS_IGNORE_MAX項之陣列且每項皆為非空字串(稀疏陣列之空洞亦不合), 通過者回其副本, 否則回null; 逐項只讀一次, 檢測之值即使用之值
+//snapIgnoreEvents, opt.statsIgnoreEvents之檢測與快照: 須為至多STATS_IGNORE_MAX項之陣列且每項皆為非空字串(稀疏陣列之空洞與存取器元素亦不合), 通過者回其副本(檢測之值即使用之值), 否則回null
 let snapIgnoreEvents = (v) => {
     if (!Array.isArray(v) || v.length > STATS_IGNORE_MAX) {
         return null
     }
-    let r = []
-    for (let i = 0; i < v.length; i++) {
-        let e = v[i]
-        if (!isestr(e)) {
-            return null
-        }
-        r.push(e)
-    }
-    return r
+    let r = chkValues(v, 'S1', 'opt.statsIgnoreEvents')
+    return r.ok ? r.vs : null
 }
 
 
@@ -543,6 +533,7 @@ function WSyslog(opt = {}) {
 
     //cleanLogs, 依numKeep保留最新N個檔, 超出的最舊檔刪除
     //讀刪一律用fdLogAbs(R17), 'delete'事件之fp維持path.join(原fdLog, fn)以相容
+    //刪檔不用wsemi fsDeleteFileSafe: 其遇占用時之重試為同步等待, 會阻塞宿主主緒; 被占用者留待下次清理
     let cleanLogs = () => {
         try {
             if (!isFolder(fdLogAbs)) {
