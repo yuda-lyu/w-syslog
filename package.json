@@ -1,14 +1,14 @@
 {
   "name": "w-syslog",
-  "version": "1.0.107",
+  "version": "1.0.108",
   "description": "Node.js日誌輸出器,依日或時分檔儲存並自動清理舊檔",
   "main": "dist/w-syslog.umd.js",
   "dependencies": {
     "pino": "^10.4.0",
-    "wsemi": "^1.9.120"
+    "wsemi": "^1.9.124"
   },
   "devDependencies": {
-    "w-package-tools": "^1.1.41"
+    "w-package-tools": "^1.1.42"
   },
   "scripts": {
     "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",
