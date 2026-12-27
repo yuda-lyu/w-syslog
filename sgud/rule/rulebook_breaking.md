@@ -1,0 +1,43 @@
+# 規則帳本:已知限制與破壞性變更紀錄
+
+本檔為 `rulebook.md` 之分冊(2026-12-26 起,只搬移),總說明與〈分冊索引〉見該檔.內文之「本檔」「上節」「下表」等為拆分前之說法,所引之條號與節依〈分冊索引〉找到所在之檔.
+
+## 四、已知限制(文件化,不修)
+
+| # | 限制 | 依據 |
+|---|---|---|
+| K1 | pino 被一併打包(U9、U10)不支援 | pino 官方 `docs/bundling.md:3` |
+| K2 | 其他打包器、pnpm/Yarn PnP 未驗證 | 合約外 |
+| K3 | 同一 fdLog 被多個實例高量併寫會撕裂行(D22/D-13)→ fdLog 須每實例專用 | run01 實測 2 實例 × 20000 行每輪 2 行無法解析 |
+| K4 | 資料夾被刪後、切檔前之寫入靜默遺失(Windows 可刪除含開啟中檔案之資料夾)(D18) | run01 複審 `p-folder-gone2.mjs rm` |
+| K5 | SIGINT/SIGTERM 之預設處理不發 'exit',pino 補寫不執行(D21)→ README:於信號處理內 `await log.clear()` | Node process.html |
+| K6 | 未 clear 即丟棄之實例不會被回收(D23)→ 每個實例皆須 clear | 讀碼 |
+| K7 | TerminateProcess/SIGKILL 當下尚未交給 worker 之緩衝救不回(D10) | — |
+| K8 | `dist/formatter.umd.js`(與新增之 `dist/resolve-formatter.umd.js`)為 `getFiles(fdSrc)` 之副產物,不被執行期使用(D-8 保留) | `toolg/gDistRollup.mjs` |
+| K9 | timeLimit 短於寫出所需時間(如 1ms)且 worker 尚未 READY 時,逾時分支 terminate 後 thread-stream 之 `flushSync` 可阻塞主緒至多 10 秒並報 `_flushSync took too long (10s)`(經 R8 轉發,不殺宿主),該批 log 遺失;README 只載明逾時可能遺失與 stderr 註記(`README.md:66`) | run02 實測(`tmp/accept-impl.log`;`unit-lifecycle` 之 R11 READY 前案只斷言存活與註記) |
+| K10 | 建立後經 I/O 等待(如 `await fs.promises.readFile`)才掛上之 `'delete'` 監聽器收不到首批事件(首次清理已於下一輪次執行);同一輪次內(同步或經 `await` 已完成之 Promise)掛上者收得到(R20) | run04 實測(`tmp/probe/run04-firstclean.mjs` 之 io-await:dels 0、舊檔已刪) |
+| K11 | `getStats().recent[].msg` 不還原 pino 之 printf 式插值:`log.error('x %s', 'y')` 寫出 `x y`,統計為 `x %s`(還原須 `util.format` 或 pino 內部依賴,前者須改 `toolg/gDistRollup.mjs` 之 external 與 globals,該檔依 dspec 不由本規則改動;使用端之呼叫皆為物件形式不受影響) | R23 規則三;`test/unit-stats.test.mjs` 之 %s 案 |
+| K12 | 傳給 log 方法之物件,其 `event`、`msg`、`err.message` 會被統計多讀一次(pino 之外);存取器屬性有副作用者多觸發一次 | R23 規則三;`test/unit-stats.test.mjs` 之存取器案 |
+| K13 | `errorByEvent` 之不同 event 超過 100 個時併入 `'(other)'`,與真名為 `'(other)'` 之 event 併計 | R23 規則四;`test/unit-stats.test.mjs` 之有界案 |
+| K14 | **已解決(2026-12-07 sl916b,主控裁定改)**:傳給 log 方法之**第 2 引數或 `msg` 值為 `Error` 物件**時,pino 原寫出之 `msg` 為物件 `{}`(`JSON.stringify(Error)`,內容遺失),而 `getStats().recent[].msg` 取其 `message`,與 R23 規則三不一致;現寫出與統計皆為其 `message` 字串(`message` 非字串或讀取拋錯為 `''`),寫出經 pino `serializers.msg`(`serializeMsg`),與統計共用 `errMsgText`。殘留限制:跨 realm 之 `Error`(如 `vm` 環境,非 `instanceof Error`)維持寫出 `{}`、統計 `''`(與一般非文字物件同);K11 不變 | R23 規則三;`test/unit-stats.test.mjs`「R23規則三: 值為Error物件之第2引數或msg」案 |
+| K15 | **已處理(2026-12-09 sk1209,R25)**:相依之 `end()` 放棄(worker 於 10 秒內消化不完)時,不呼叫 `clear()` 之退出原本離開碼 0 且無任何訊息;現於 stderr 印固定訊息。**殘留限制**:①資料仍會遺失(10 秒上限屬相依),訊息只表示「未能確認寫出完成」,不分原因、不附筆數,亦不代表一定缺漏;②`clear()` resolve 不保證完整落盤(放棄時有 stderr `w-syslog transport error` 與 `writeError`;逾時分支有 stderr 註記),須知是否完整者於 `clear()` 前監聽 `writeError`;③被信號或強制終止者無任何掛勾可印(K5、K7);④READY 前之 `flushSync` 逾時仍使離開碼非 0(既有行為不變);⑤先於 logger 註冊之 `'exit'` 監聽器呼叫 `process.exit()` 者,其後之退出掛勾(含 pino 之寫出與本訊息)皆不執行(改前改後皆 0 筆,2026-12-09 探測;本套件於 `'exit'` 最前之掛勾只能得知「開始結束」,無從得知其後之掛勾是否執行);⑥相依之等待迴圈於第 10 次(約 9～10 秒)恰寫完時仍報逾時,此窗內可能印訊息而資料完整(讀原始碼推得,未重現);⑦相依之 `flushSync` 於退出掛勾內拋錯時,其後之掛勾(含其他實例之寫出)不執行(相依之既有行為,未改) | R25;`test/unit-exit.test.mjs`;修前實測 2026-12-09 sl1209(7299/20000,stderr 空) |
+| K16 | **已處理(2026-12-09 sk1209,R8 規則五、R25 規則四)**:寫檔失敗之後緊接 `clear()` 或自然退出時原本 `writeError` 與 stderr 皆無,現皆通報。**殘留限制**:①內層串流失敗後、重開檔前寫入之紀錄不另通報(同一串流只回報一次);②結束時尚未送達之失敗逾 8 次者,只有最近 8 次有內容與 `writeError`,其餘只在 stderr 記次數;③補發之 `writeError` 監聽器於 `'exit'` 事件內同步呼叫,只有同步工作生效,於其中呼叫 `process.exit()` 會略過其後才加掛之 `'exit'` 監聽器(各實例之寫出已在前完成);④補發之 stderr 行只含 `message`(主緒收到回報時所寫者含錯誤之欄位);⑤打包版主程式配到舊版 `src/formatter.mjs` 時(R6),緊接結束前之失敗仍無聲(舊 formatter 不寫共享記憶體) | R8 規則五、R25;`test/unit-exit.test.mjs` 之 K16 各案 |
+
+## 五、破壞性/可見行為變更紀錄(供發布說明)
+
+| 日期 | 規則 | 變更 | 影響 |
+|---|---|---|---|
+| 2026-10-14 | R1~R5、R7、R16 | dist 由「載入即 ReferenceError」變為可用;被下游打包後可寫出 | 修復 |
+| 2026-10-14 | R8(D-3 (c))、R19 | 寫檔失敗與 transport 致命錯誤由「殺宿主」改為「觸發 `writeError` 事件(payload Error)+ stderr」;`'error'` 事件維持只表示呼叫 `log.error()`;clear 後再寫仍殺宿主(run03 由 run02 之 `'error'` 改名,未發布過) | 行為變更(使用端可監聽 `log.on('writeError', ...)`) |
+| 2026-10-14 | R12 | `WSyslog()` 新增同步拋錯:timeZone 無效、fdLog 不可建立、formatter 解析不到、pino 為瀏覽器版 | 由非同步殺宿主改為可捕捉錯誤 |
+| 2026-10-14 | R14(D-14) | fdLog 為 junction/symlink 時 cleanLogs 開始依 numKeep 刪檔(原本永不刪) | 以連結指向 log 資料夾之部署,升級後舊檔會被清到 numKeep |
+| 2026-10-14 | R9、R10 | clear 不再經 flush;建立後即 unref | 一般情境不變;READY 前大量寫入由卡死/永不退出變為正常 |
+| 2026-10-14 | R17 | cleanLogs 不再隨 chdir 改變目標資料夾 | 修復 |
+| 2026-10-14 | R20 | 首次清理由「`WSyslog()` 內同步」改為「回傳後之下一個事件迴圈輪次(setImmediate)」;`clear()` 被呼叫即停止自動清理(原每小時計時器於 clear 完成時才停) | 建立後立即掛上之 `'delete'` 監聽器可收到首批事件;建立後同步檢查檔案者看不到首批刪除;建立後同一輪次內即 `clear()` 或 `process.exit()` 者不執行首次清理 |
+| 2026-11-30 | R23 | 新增 `log.getStats()`、`log.resetStats()` 與選項 `opt.statsKeep`、`opt.statsIgnoreEvents`(純新增;`opt.debug`、`opt.funLog` 現亦被讀取,僅用於上列兩鍵之警告) | 未呼叫者行為、寫出內容、事件全集不變(新舊對拍於同一行程以同一劇本比對輸出樹與事件全同,回傳物件之鍵只多 `getStats`、`resetStats`) |
+| 2026-12-02 | R24 | `opt.fdLog` 給了而非非空字串(非字串、`''`、含 NUL)由「改用 `./_logs`」改為同步拋 `invalid opt.fdLog: …`(先於任何寫入);`opt.timeZone` 給了而非有效 IANA 時區名稱(含非字串、`''`)由「改用系統時區」改為同步拋 `invalid opt.timeZone: …`,原對無效名稱之 `w-syslog: invalid timeZone[<值>]` 改為不帶值之 V19 訊息;`opt.numKeep` 給了而非正整數(`0`、負、小數、`Infinity`〔原為永不刪〕、`'0x10'`、超出安全整數)由「改用 365 或 365*24(`Infinity` 等原被收下)」改為同步拋 `invalid opt.numKeep: …`;`opt` 給了而非一般物件(陣列、字串、類別實例、`Map`、原型為他物件者、已撤銷之 Proxy)由「視為未給」改為同步拋 `invalid opt: must be a readable object`;繼承之鍵不再被讀(`WSyslog` 與 `clear`);`clear` 之 `opt.timeLimit` 為 `Infinity`、`'0x10'`、超過 2147483647 者由「傳入 `setTimeout` 而於 1~16 毫秒逾時」改為改用預設 60000;`opt.interval` 非 `'day'`、`'hr'` 仍為 `'day'`,`opt.debug` 為 true 時新增警告;新增 `clear` 之 `opt.debug`、`opt.funLog`;`fdLog` 不可建立之訊息由 `w-syslog: can not create fdLog[<路徑>]` 改為 `w-syslog: can not create fdLog (code <系統錯誤碼>)`(或 `(exists and is not a folder)`),不帶路徑(2026-12-02 sl795b) | 有效輸入不變(58 案新舊對拍差異 0);下游 4 個 `srLog.mjs` 皆傳一般物件字面值與有效之 `fdLog`、`interval`、已 `cint` 之 `numKeep`,不受影響(僅 `logNumKeep` 為 `'Infinity'` 之設定會由「永不刪」變為拋錯,見報告〈下游影響〉);README〈Breaking changes〉同步 |
+| 2026-12-07 | R12 規則二、R8 規則一、R24 規則五 | 日期鍵(log 檔名之日期與小時)改由 wsemi `datems2strTZ`／`datems2str` 取得(SL1):系統時區有夏令時間而 `opt.timeZone` 相異時,`timeZone` 牆鐘落於系統春季空窗(如系統 `America/New_York`、`timeZone` `Asia/Taipei`,台北 2026-03-08 02:00~02:59:59.999)之那一小時,hr 檔名由 `T03`(偏 1 小時)改為 `T02`;系統曾整日被跳過之日(如系統 `Pacific/Apia` 之 2011-12-30)day、hr 之檔名由 12-31 改為 12-30;其餘時刻改前改後相同(含秋季重複小時);formatter 被直接以無效 `timeZone` 呼叫(`WSyslog()` 已先拒,不可達)之錯誤訊息由 `Invalid time zone specified: <值>` 改為 `w-syslog formatter: invalid timeZone`(不帶值);`fdLog` 不可建立之訊息所附錯誤碼(SL4)改只取 wsemi `getDiagBriefErr` 白名單內之系統錯誤名(該白名單 68 個,改前之格式判定可通過 160 個名稱,其中 92 個不再附碼,無新增者);其餘 SL2、SL3、SL5、SL6、SL7、SL8 為行為保持之改寫(SL3 `fsExists` 於 `lstat` 拋非 ENOENT／ENOTDIR 之錯誤時改以 `stat` 判定、Windows 具名管道路徑回 false,此等邊界與舊 `lstatSync` 加 `catch` 不全相同,實務路徑罕見);外審後(2026-12-07,`go-deepseek`):補 `test/unit-fdLog.test.mjs` 1 案(替換 `fs.mkdirSync` 注入 10 種錯誤碼,確定性驗 SL4 白名單兩向,不隨平台)並使原固定訊息案依白名單判定附碼與否、`unit-timeZoneDst` 末案容忍初始化與寫入跨整點、README 與帳本之敘述(「只用 Intl」→指定時區用 Intl、系統時區用內建 Date 本地欄位;58 案對拍之適用範圍;格網系統 6 種;R22 行號)校正 | 有效輸入之檔名與內容不變,僅上列系統空窗或跳日時刻之檔名更正(新舊對拍 16,170 案:改前 147 案與標準答案不符且皆落於系統空窗或跳日,16,023 案相同,改後 0 案不符);本輪盤查之下游使用端皆不傳 `timeZone`(取系統時區,該路徑改前改後之檔名相同),不受 SL1 影響,見報告〈下游影響〉;README〈Breaking changes〉同步 |
+| 2026-12-07 | R23 規則三、K14 | 傳給 log 方法之第 2 引數或 `msg` 值為 `Error` 物件時,log 檔寫出之 `msg` 由物件 `{}` 改為其 `message` 字串(`message` 非字串或讀取拋錯為 `''`),與 `getStats().recent[].msg` 一致(sl916 之特徵測試所釘住之不一致,主控裁定改);其餘值之寫出不變,`Error` 為第 1 引數者(寫入 `err` 鍵、`msg` 為其 message)不變;另 README 範例輸出之作者主機名稱改為中性名稱(去識別,非行為變更) | 讀取該 `msg` 欄位當物件者須改讀字串(一般使用端不讀);未傳 `Error` 值者之寫出逐位不變(L3 對拍:60 個呼叫形式中 45 個非 Error 形式輸出樹相同、15 個 Error 形式僅 `msg` 欄位依預期改變);README〈Breaking changes〉同步 |
+| 2026-12-09 | R25、R8 規則五(K15、K16) | ①行程結束中未能確認寫出完成時,stderr 新增固定訊息 `w-syslog: process is exiting before all logs were confirmed written, …`(原離開碼 0、無任何訊息;不改離開碼);②寫檔失敗後緊接 `clear()` 或自然退出者新增 `writeError` 與 stderr `w-syslog formatter error`(原無聲);結束中補發者於 `'exit'` 掛勾內同步呼叫監聽器;③formatter options 新增 `sabFail`(`SharedArrayBuffer`;舊 formatter 忽略之,新 formatter 未收到者不動作);④`w-syslog formatter error` 行改由主緒寫至 `process.stderr`(文字相同,不再由 worker 寫);⑤首個實例於 `process` 掛 2 個 `'exit'` 監聽器並同額調高 `setMaxListeners` | 寫出之檔案內容、檔名、分檔、清理與公開 API 簽章不變;資料完整時無新輸出;以 `writeError` 監聽器做非同步通知者於結束中收不到其非同步工作之結果;README〈Errors〉〈Breaking changes〉同步 |
+| 2026-12-15 | R23 規則六 | `opt.statsIgnoreEvents` 含存取器元素者整個視為未給(不呼叫該存取器;原呼叫一次並採用其回傳值) | 一般陣列不受影響 |
+| 2026-12-26 | R8 規則一、規則六、R24 規則五 | 晚於 1.0.108,隨 wsemi 1.9.128:①Windows 上不存在而任一段以點或空白結尾、或為不含副檔名之保留名之 `fdLog`,由「建出該資料夾」改為同步拋 `w-syslog: can not create fdLog`;②`fdLog` 不可建立之訊息對 `UNKNOWN`、`EOF`、`ENXIO` 等 Node 之系統錯誤名由不附改為附 `(code X)` | ①改用其他名稱,已存在者照用;②比對全文者改比對前綴 |

@@ -112,7 +112,7 @@ describe('WSyslog fdLog', function() {
         catch (err) {
             code = err.code
         }
-        //前提: 直接建立須失敗並帶字串code; 該code在wsemi getDiagBriefErr白名單內(如ENOTDIR、EACCES)者附於訊息, 白名單外(如Windows可能之UNKNOWN)者不附(R24規則五), 依平台而異故此案兩種皆接受
+        //前提: 直接建立須失敗並帶字串code; 該code在wsemi getDiagBriefErr白名單內(如ENOTDIR、EACCES、UNKNOWN)者附於訊息, 白名單外者不附(R24規則五), 依平台而異故此案兩種皆接受
         //(白名單內外兩向各以注入之錯誤碼確定性驗證, 見下一案, 不隨平台)
         assert.ok(/^[A-Z][A-Z0-9_]*$/.test(code), `前提: 直接建立須失敗並帶字串code, 實得[${code}]`)
         let want = getDiagBriefErr({ code }).errCode === code ? `w-syslog: can not create fdLog (code ${code})` : 'w-syslog: can not create fdLog'
@@ -161,9 +161,11 @@ describe('WSyslog fdLog', function() {
             ['EACCES', mkCode('EACCES'), `${bare} (code EACCES)`, true],
             ['ENOSPC', mkCode('ENOSPC'), `${bare} (code ENOSPC)`, true],
             ['EROFS', mkCode('EROFS'), `${bare} (code EROFS)`, true],
-            ['UNKNOWN', mkCode('UNKNOWN'), bare, false],
-            ['EOF', mkCode('EOF'), bare, false],
-            ['ENXIO', mkCode('ENXIO'), bare, false],
+            //下列三碼自wsemi 1.9.128起列入白名單(其CODES.SYS補齊libuv之全部代碼), 故附碼
+            ['UNKNOWN', mkCode('UNKNOWN'), `${bare} (code UNKNOWN)`, true],
+            ['EOF', mkCode('EOF'), `${bare} (code EOF)`, true],
+            ['ENXIO', mkCode('ENXIO'), `${bare} (code ENXIO)`, true],
+            ['custom', mkCode('E_MY_NAME'), bare, false],
             ['lower', mkCode('eacces'), bare, false],
             ['num', mkCode(13), bare, false],
             ['empty', mkCode(''), bare, false],
@@ -192,6 +194,36 @@ describe('WSyslog fdLog', function() {
         }
         assert.strict.equal(msg, 'w-syslog: can not create fdLog (exists and is not a folder)')
         assert.ok(!msg.includes('SECRET') && !msg.includes(path.basename(fdRoot)), '訊息不得含路徑')
+    })
+
+    it('R8規則六: 於Windows, fdLog之任一段以點或空白結尾或為不含副檔名之保留名者, 不存在時拒絕建立且訊息無尾註, 已存在之資料夾照常使用', async function() {
+        if (process.platform !== 'win32') {
+            this.skip()
+        }
+        let msgOf = (fdLog) => {
+            try {
+                WSyslog({ fdLog })
+                return 'NO-THROW'
+            }
+            catch (err) {
+                return err.message
+            }
+        }
+        for (let name of ['SECRET-SEG.', 'SECRET-SEG ', 'CON']) {
+            let fdLog = path.join(fdRoot, 'win-name', name)
+            assert.strict.equal(msgOf(fdLog), 'w-syslog: can not create fdLog', `[${name}]之訊息`)
+            assert.strict.equal(msgOf(path.join(fdLog, 'sub')), 'w-syslog: can not create fdLog', `[${name}]為中間段之訊息`)
+        }
+        assert.ok(!fs.existsSync(path.join(fdRoot, 'win-name')), '不得建立任何資料夾')
+
+        //對照: 以node:fs先建出者不經建立, 照常寫出
+        let fdOld = path.join(fdRoot, 'win-name-old', 'logs.')
+        fs.mkdirSync(fdOld, { recursive: true })
+        assert.strict.deepEqual(fs.readdirSync(path.dirname(fdOld)), ['logs.'], '前提: 名稱以點結尾之資料夾已存在')
+        let log = WSyslog({ fdLog: fdOld })
+        log.info({ event: 'e', msg: 'old-name' })
+        await log.clear()
+        assert.ok(kit.hasMsg(fdOld, 'old-name'), '須寫入既有之資料夾')
     })
 
     it('R8: 執行中資料夾被刪後跨切檔邊界, 自動重建資料夾且新筆落地, 無未捕捉例外', async function() {
