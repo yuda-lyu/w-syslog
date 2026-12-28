@@ -43,9 +43,30 @@ let CLEAR_TIME_LIMIT_MAX = 2147483647
 
 
 //寫檔失敗之共享記憶體(傳給formatter之options.sabFail; 格式須與src/formatter.mjs一致, 屬跨版契約R6只增不改):
-//Int32[0]為失敗次數, Int32[1]為JSON位元組數, 第FAIL_SAB_HEAD位元組起為JSON陣列: 最近數次失敗之{ i, message, code, syscall, path }, i為第幾次(自1起)
+//Int32[0]為失敗次數, Int32[1]為JSON位元組數(0為尚無內容或改寫中), 第FAIL_SAB_HEAD位元組起為JSON陣列: 最近數次失敗之{ i, message, code, syscall, path }, i為第幾次(自1起)
 let FAIL_SAB_BYTES = 64 * 1024
 let FAIL_SAB_HEAD = 8
+let FAIL_READ_TRY = 5 //讀取次數上限
+let FAIL_READ_WAIT = 20 //改寫中時每次至多等待之毫秒; 改寫只需微秒級, 逾此者多為worker於改寫中被終止
+
+
+//readFail, 讀出寫檔失敗之共享記憶體內之紀錄; worker可能同時改寫(R25), 故讀出前後之次數與位元組數須不變且末筆即該次數才採用, 否則重讀; 讀不出時回傳[]
+let readFail = (sabFail) => {
+    let ia = new Int32Array(sabFail, 0, 2)
+    for (let k = 0; k < FAIL_READ_TRY; k++) {
+        try {
+            let n = Atomics.load(ia, 0)
+            let nByte = Atomics.load(ia, 1)
+            let rs = JSON.parse(Buffer.from(sabFail, FAIL_SAB_HEAD, nByte).toString('utf8'))
+            if (rs[rs.length - 1].i === n && Atomics.load(ia, 0) === n && Atomics.load(ia, 1) === nByte) {
+                return rs
+            }
+        }
+        catch (err) {}
+        Atomics.wait(ia, 1, 0, FAIL_READ_WAIT) //位元組數不為0時立即返回
+    }
+    return []
+}
 
 
 //MSG_EXIT_LOSS, 行程結束中未能確認寫出完成時之固定訊息(規則帳本R25), 不含日誌內容、路徑與相依之錯誤文字
@@ -274,7 +295,7 @@ let snapIgnoreEvents = (v) => {
  * @param {Array} [opt.statsIgnoreEvents=[]] 輸入不計入本輪失敗之event名稱陣列（元素須為非空字串，至多100個，與紀錄之event全字串比對），fatal/error級紀錄之event在此陣列內者仍計入count與errorByEvent，但不計入errorCount、不進入recent，給了而非預期者（含任一元素不合）視為未給、改用預設，預設[]
  * @param {Boolean} [opt.debug=false] 輸入是否於opt.interval、opt.statsKeep、opt.statsIgnoreEvents非預期或讀取拋錯而改用預設時輸出警告布林值，須恰為true才生效，預設false；警告只含鍵名與預設，不含傳入之值，出口為opt.funLog（函數，未給則console.warn）；嚴格鍵（fdLog、timeZone、numKeep）給了而無效為拋錯，不經警告
  * @param {Function} [opt.funLog=null] 輸入警告輸出函數，僅opt.debug為true時才讀，預設null
- * @returns {Object} 回傳log物件，提供fatal、error、warn、info、debug、trace紀錄函數，cleanLogs手動清理函數，及clear顯式關閉函數（回傳Promise，將殘餘log寫出後結束transport worker並停止清理計時器，附逾時保險預設60000ms可由clear之opt.timeLimit調整（有效整數1～2147483647毫秒，數字字串轉換後使用；clear之opt須為一般物件、只讀自有屬性，給了而非預期、超出範圍或讀取拋錯者視為未給、改用預設，clear之opt.debug為true時經其opt.funLog或console.warn警告且不含傳入之值），逾時時直接終止worker、可能遺失尚未寫出之log並記於stderr，冪等；自呼叫clear起，log方法不再寫出亦不終止宿主，首次以stderr一列與一次'writeError'事件告知）。log物件為事件物件：呼叫各等級紀錄函數時觸發同名事件（payload為{ args }），cleanLogs刪檔時觸發'delete'事件（payload為{ fp, fn }）；建立時之首次清理於WSyslog回傳後之下一個事件迴圈輪次執行，建立後立即掛上之監聽器可收到其事件，於此之前即呼叫clear者不執行首次清理；clear被呼叫後即停止自動清理（手動cleanLogs不受限）；寫檔失敗或transport出錯時不終止宿主，改觸發'writeError'事件（payload為Error物件；無人監聽時不拋）並記於stderr；'error'事件只代表呼叫error函數，不承載寫檔失敗。寫入失敗之後緊接clear或行程結束者亦通報；行程結束中才補發者，於寫出其餘紀錄之退出掛勾之後、仍在'exit'事件內同步呼叫'writeError'監聽器（僅同步工作生效），逐次通報（僅最近8次附詳情，更早者只於stderr記次數）。clear之resolve不保證全部紀錄已寫出：相依thread-stream之每次等待至多約10秒即放棄（stderr有'w-syslog transport error'並觸發'writeError'，如'end() took too long (10s)'）、clear逾時（stderr有'w-syslog clear: timeout'）、寫檔失敗（'writeError'）等情形皆可能缺漏，須知是否完整者於clear前監聽'writeError'並留意stderr。行程結束中（自然結束或process.exit()）未能確認寫出完成時（相依放棄等待、transport已收尾後仍呼叫紀錄函數，或呼叫建立於'exit'掛勾內之log物件之紀錄函數），stderr同步寫出一行固定訊息'w-syslog: process is exiting before all logs were confirmed written, some logs may be lost; await log.clear() before the process ends'（不含日誌內容，不改離開碼；相依確認收尾完成者不出現；本訊息表示未能確認，不代表必然遺失；行程被信號或強制終止者，或先於本logger註冊之'exit'監聽器呼叫process.exit()而略過其後之退出掛勾（含寫出）者，無法寫出）。opt給了而非一般物件、opt.fdLog、opt.timeZone、opt.numKeep給了而無效、opt.fdLog不可建立（訊息為固定詞彙加系統錯誤碼，如'w-syslog: can not create fdLog (code ENOTDIR)'，錯誤碼只取wsemi getDiagBriefErr白名單內之系統錯誤名稱，白名單外者不附；路徑已存在且非資料夾者為'w-syslog: can not create fdLog (exists and is not a folder)'；Windows上不存在而名稱以點或空白結尾、或為不含副檔名之保留名者拒絕建立且無尾註，皆不帶路徑）、formatter解析不到、或pino被以瀏覽器版打包時，WSyslog同步拋錯。log物件另提供getStats與resetStats兩個本輪統計函數（只存於記憶體、與寫檔無關，不改變寫出之內容與事件，clear之後仍可呼叫）：getStats()回傳快照物件{ startTime, count, errorCount, errorByEvent, recent }——startTime為建立或最近一次resetStats之時間（毫秒時間戳），count為fatal、error、warn、info、debug、trace各等級方法之呼叫次數（含pino預設即濾除而不寫出之debug、trace，亦含transport出錯後不再寫出者），errorCount為fatal與error之次數（不含opt.statsIgnoreEvents所列event，即「本輪有無錯誤」之判準），errorByEvent為fatal與error依event之次數（含statsIgnoreEvents所列者；無event者之鍵為空字串，不同event至多100個，超出者併入'(other)'），recent為最近opt.statsKeep則fatal/error級紀錄（不含statsIgnoreEvents所列）之陣列，由舊至新，每則為{ level, event, msg, time }（msg為pino實際寫出之msg轉為字串、不還原%s插值，msg與event皆經wsemi maskDiagText遮憑證，msg至多200字元、event至多100字元；time為毫秒時間戳）；resetStats()將全部統計歸零並重設startTime
+ * @returns {Object} 回傳log物件，提供fatal、error、warn、info、debug、trace紀錄函數，cleanLogs手動清理函數，及clear顯式關閉函數（回傳Promise，將殘餘log寫出後結束transport worker並停止清理計時器，附逾時保險預設60000ms可由clear之opt.timeLimit調整（有效整數1～2147483647毫秒，數字字串轉換後使用；clear之opt須為一般物件、只讀自有屬性，給了而非預期、超出範圍或讀取拋錯者視為未給、改用預設，clear之opt.debug為true時經其opt.funLog或console.warn警告且不含傳入之值），逾時時直接終止worker、可能遺失尚未寫出之log並記於stderr，冪等；自呼叫clear起，log方法不再寫出亦不終止宿主，首次以stderr一列與一次'writeError'事件告知）。log物件為事件物件：呼叫各等級紀錄函數時觸發同名事件（payload為{ args }），cleanLogs刪檔時觸發'delete'事件（payload為{ fp, fn }）；建立時之首次清理於WSyslog回傳後之下一個事件迴圈輪次執行，建立後立即掛上之監聽器可收到其事件，於此之前即呼叫clear者不執行首次清理；clear被呼叫後即停止自動清理（於自動清理之'delete'監聽器內呼叫者，其餘舊檔亦不再刪除；手動cleanLogs不受限）；寫檔失敗或transport出錯時不終止宿主，改觸發'writeError'事件（payload為Error物件；無人監聽時不拋）並記於stderr；'error'事件只代表呼叫error函數，不承載寫檔失敗。寫入或關閉log檔失敗而緊接clear或行程結束者亦通報；行程結束中才補發者，於寫出其餘紀錄之退出掛勾之後、仍在'exit'事件內同步呼叫'writeError'監聽器（僅同步工作生效），逐次通報（僅最近至多8次附詳情，更早者只於stderr記次數）。clear之resolve不保證全部紀錄已寫出：相依thread-stream之每次等待至多約10秒即放棄（stderr有'w-syslog transport error'並觸發'writeError'，如'end() took too long (10s)'）、clear逾時（stderr有'w-syslog clear: timeout'）、寫檔失敗（'writeError'）等情形皆可能缺漏，須知是否完整者於clear前監聽'writeError'並留意stderr。行程結束中（自然結束或process.exit()）未能確認寫出完成時（相依放棄等待、transport已收尾後仍呼叫紀錄函數，或呼叫建立於'exit'掛勾內之log物件之紀錄函數），stderr同步寫出一行固定訊息'w-syslog: process is exiting before all logs were confirmed written, some logs may be lost; await log.clear() before the process ends'（不含日誌內容，不改離開碼；相依確認收尾完成者不出現；本訊息表示未能確認，不代表必然遺失；行程被信號或強制終止者，或先於本logger註冊之'exit'監聽器呼叫process.exit()而略過其後之退出掛勾（含寫出）者，無法寫出）。opt給了而非一般物件、opt.fdLog、opt.timeZone、opt.numKeep給了而無效、opt.fdLog不可建立（訊息為固定詞彙加系統錯誤碼，如'w-syslog: can not create fdLog (code ENOTDIR)'，錯誤碼只取wsemi getDiagBriefErr白名單內之系統錯誤名稱，白名單外者不附；路徑已存在且非資料夾者為'w-syslog: can not create fdLog (exists and is not a folder)'；Windows上不存在而名稱以點或空白結尾、或為不含副檔名之保留名者拒絕建立且無尾註，皆不帶路徑）、formatter解析不到、或pino被以瀏覽器版打包時，WSyslog同步拋錯。log物件另提供getStats與resetStats兩個本輪統計函數（只存於記憶體、與寫檔無關，不改變寫出之內容與事件，clear之後仍可呼叫）：getStats()回傳快照物件{ startTime, count, errorCount, errorByEvent, recent }——startTime為建立或最近一次resetStats之時間（毫秒時間戳），count為fatal、error、warn、info、debug、trace各等級方法之呼叫次數（含pino預設即濾除而不寫出之debug、trace，亦含transport出錯後不再寫出者），errorCount為fatal與error之次數（不含opt.statsIgnoreEvents所列event，即「本輪有無錯誤」之判準），errorByEvent為fatal與error依event之次數（含statsIgnoreEvents所列者；無event者之鍵為空字串，不同event至多100個，超出者併入'(other)'），recent為最近opt.statsKeep則fatal/error級紀錄（不含statsIgnoreEvents所列）之陣列，由舊至新，每則為{ level, event, msg, time }（msg為pino實際寫出之msg轉為字串、不還原%s插值，msg與event皆經wsemi maskDiagText遮憑證，msg至多200字元、event至多100字元；time為毫秒時間戳）；resetStats()將全部統計歸零並重設startTime
  * @example
  * import fs from 'fs'
  * import _ from 'lodash-es'
@@ -304,7 +325,7 @@ let snapIgnoreEvents = (v) => {
  * let jj = fs.readFileSync(fp, 'utf8')
  * console.log(jj)
  * // {"level":30,"time":1751780174415,"pid":24144,"hostname":"example-host","event":"runner","msg":"start"}
- * // {"level":40,"time":1751780174415,"pid":24144,"hostname":"example-host","event":"monitor-memory","msg":"usage-high"}
+ * // {"level":40,"time":1751780174415,"pid":24144,"hostname":"example-host","event":"monitor-memory","msg":"usage-high","ratio":85.4}
  * // {"level":50,"time":1751780174415,"pid":24144,"hostname":"example-host","event":"crash","msg":"db connection","code":500}
  *
  */
@@ -316,7 +337,8 @@ function WSyslog(opt = {}) {
     //rd, opt之各鍵一律經wsemi getOptReader讀取(輸入參數之檢測機制V4丙、V11; 規則帳本R24): opt須為一般物件(原型為Object.prototype或null)、只讀自有屬性(繼承之鍵視為未給)、每鍵只取一次, 未給(undefined、null)取預設
     //嚴格鍵(K3之例外: 寫入與刪除目標、決定資料口徑、決定刪除時機)先讀, 給了而無效即同步拋錯(V19, 不帶輸入值), 不改用預設; 讀嚴格鍵故opt給了而非一般物件或不可讀即拋'invalid opt: must be a readable object'(V4丙);
     //嚴格鍵皆先於任何寫入(建立資料夾、啟動transport worker、清理計時器)與一般鍵之警告; 一般鍵給了而非預期或讀取拋錯者視為未給而改用預設(K3), opt.debug為true時另警告(不含傳入之值, K9)
-    let rd = getOptReader('w-syslog WSyslog', opt)
+    //keys列全部業務鍵, 使其於opt.debug、opt.funLog之前讀取(V11); 新增opt之鍵須同時列入
+    let rd = getOptReader('w-syslog WSyslog', opt, { keys: ['fdLog', 'timeZone', 'numKeep', 'interval', 'statsKeep', 'statsIgnoreEvents'] })
 
     //fdLog, log檔寫入之資料夾, 亦為cleanLogs刪除舊檔之資料夾(寫入或刪除目標之路徑opt, 嚴格鍵): 給了而非原始字串、空字串、含NUL或讀取拋錯即拒, 訊息同wsemi chkPath
     let fdLog = rd.strict('fdLog', './_logs', isstr, 'a non-empty string')
@@ -441,12 +463,12 @@ function WSyslog(opt = {}) {
         err.path = get(info, 'path')
         return err
     }
-    let nFailRecv = 0 //已收到之formatter回報數
+    let nFailRecv = 0 //已收到之formatter回報數, 只計已記入共享記憶體者(帶text), 供與其次數比對
     let onFormatterError = (info) => {
-        //formatter回報之寫檔錯誤: 帶text者由本緒寫stderr(同一次失敗只有一個出口, R25), 未帶者(舊版formatter)worker已自行記錄
-        nFailRecv++
+        //formatter回報之寫檔錯誤: 帶text者由本緒寫stderr(同一次失敗只有一個出口, R25), 未帶者(舊版formatter、未能記入共享記憶體)worker已自行記錄
         let text = get(info, 'text')
         if (isestr(text)) {
+            nFailRecv++
             process.stderr.write(text)
         }
         emitWriteError(toWriteError(info))
@@ -465,18 +487,16 @@ function WSyslog(opt = {}) {
 
     //relayFail, formatter已記於共享記憶體而主緒未收到之寫檔失敗, 逐次同步寫stderr並發'writeError'(與onFormatterError同一出口); 已收到者不重複
     let relayFail = () => {
-        let ia = new Int32Array(sabFail, 0, 2)
-        let n = Atomics.load(ia, 0)
+        let n = Atomics.load(new Int32Array(sabFail, 0, 2), 0)
         if (n <= nFailRecv) {
             return
         }
-        let infos = []
-        try {
-            infos = JSON.parse(Buffer.from(sabFail, FAIL_SAB_HEAD, Atomics.load(ia, 1)).toString('utf8')).filter((r) => r.i > nFailRecv)
-        }
-        catch (e) {}
+        let infos = readFail(sabFail).filter((r) => r.i > nFailRecv)
         if (infos.length === 0) {
             infos = [{}] //讀不出內容時仍通報一次
+        }
+        else {
+            n = infos[infos.length - 1].i //讀取期間可能又增加, 以所讀出者為準
         }
         let nOmit = n - nFailRecv - infos.length //共享記憶體只留最近數次
         nFailRecv = n
@@ -541,10 +561,10 @@ function WSyslog(opt = {}) {
     let log = pino({ serializers: { msg: serializeMsg } }, transport)
     // console.log('log', log)
 
-    //cleanLogs, 依numKeep保留最新N個檔, 超出的最舊檔刪除
+    //cleanCore, 依numKeep保留最新N個檔, 超出的最舊檔刪除; auto為是否為自動清理: 其執行中('delete'監聽器內)呼叫clear()者, 其餘檔案不再刪除(R20規則二)
     //讀刪一律用fdLogAbs(R17), 'delete'事件之fp維持path.join(原fdLog, fn)以相容
     //刪檔不用wsemi fsDeleteFileSafe: 其遇占用時之重試為同步等待, 會阻塞宿主主緒; 被占用者留待下次清理
-    let cleanLogs = () => {
+    let cleanCore = (auto) => {
         try {
             if (!isFolder(fdLogAbs)) {
                 return
@@ -562,6 +582,9 @@ function WSyslog(opt = {}) {
             }
             let toDelete = files.slice(0, nDel)
             for (let fn of toDelete) {
+                if (auto && cleared) {
+                    return
+                }
                 let fp = path.join(fdLog, fn)
                 try {
                     fs.unlinkSync(path.join(fdLogAbs, fn))
@@ -576,6 +599,8 @@ function WSyslog(opt = {}) {
             console.error('WSyslog cleanLogs error:', err)
         }
     }
+    let cleanLogs = () => cleanCore(false) //手動清理, 不受clear()限制
+    let cleanAuto = () => cleanCore(true)
 
     //首次清理延後到WSyslog()回傳之後的下一個事件迴圈輪次(R20), 使建立後立即掛上之'delete'監聽器能收到首批事件
     //用setImmediate: 晚於本輪同步碼與其後全部microtask(含await已完成之Promise), 同步或經此類await掛上之監聽器皆來得及;
@@ -583,11 +608,11 @@ function WSyslog(opt = {}) {
     //不unref: 建立後即結束之短命腳本仍會清理一次, Immediate只撐到下一輪不使行程懸置; clear()時取消(stopAutoClean)
     let tFirst = setImmediate(() => {
         tFirst = null
-        cleanLogs()
+        cleanAuto()
     })
 
     //之後每小時清理一次, 足以跟上day/hr切檔節奏
-    let t = setInterval(cleanLogs, 60 * 60 * 1000)
+    let t = setInterval(cleanAuto, 60 * 60 * 1000)
     //unref不阻塞process結束
     t.unref()
 
@@ -608,13 +633,13 @@ function WSyslog(opt = {}) {
         if (pm !== null) {
             return pm //冪等
         }
+        pm = genPm() //先於讀取opt: 其存取器或funLog內再呼叫clear()者亦得同一Promise, 不重複收尾(R9)
         cleared = true
         stopAutoClean() //呼叫時即停止自動清理, 延後中之首次清理一併取消(R20)
         //timeLimit, 逾時保險毫秒(一般鍵), 經wsemi getOptReader讀取(V4、V11; 規則帳本R24): clear之opt須為一般物件、只讀自有屬性、每鍵只取一次; iseint判定之整數1~CLEAR_TIME_LIMIT_MAX(數字字串以cint轉為數值, K4),
         //非預期(含超出範圍)與讀取拋錯視為未給而改用預設(K3), clear之opt.debug為true時另警告(不含傳入之值); clear無嚴格鍵, 其opt非一般物件時視為未給而不拋錯
-        let rdc = getOptReader('w-syslog clear', optClear)
+        let rdc = getOptReader('w-syslog clear', optClear, { keys: ['timeLimit'] })
         let timeLimit = rdc.int('timeLimit', CLEAR_TIME_LIMIT_DEFAULT, { min: 1, max: CLEAR_TIME_LIMIT_MAX }, `an integer from 1 to ${CLEAR_TIME_LIMIT_MAX}`)
-        pm = genPm()
         let done = false
         let fin = () => {
             if (!done) {

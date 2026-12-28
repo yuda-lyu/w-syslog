@@ -56,6 +56,7 @@
 
 - 理由:thread-stream 4.2.0 於 READY 前同步寫入 >~4MB(門檻非單調)時 READY 交握之等值等待永不成立(`thread-stream/index.js:175-178`),`flush(cb)` 經 `requestWorkerFlush` 等 ready(`:417-433`)而永不回呼;cur 之 clear 因此等滿 timeLimit 後崩潰。`end()` 不依賴 ready 且內含 flushSync(`:303-310`、`:540-583`)。
 - 規則:收尾一律為「已 closed/destroyed 則立即收尾;否則 `once('close')` 後直接 `transport.end()`」;與 pino exit 掛勾同樣不依賴 ready(同語意之收尾路徑行為一致)。
+- 規則二(冪等,2026-12-28 sl1726,晚於 1.0.111):`clear()` 之 Promise 於讀取其 opt **之前**建立。opt 之存取器與 `funLog` 屬使用端之碼,其內再呼叫 `clear()` 者須取得同一 Promise、只收尾一次、採外層之 `timeLimit`;先讀 opt 者,內層所得之 Promise 永不 resolve 且 `transport.end()` 呼叫兩次。讀取 opt 不拋錯(`getOptReader` 無嚴格鍵時),故先建立不致留下永不 resolve 之 Promise。盤點:`git grep -n "genPm()" -- src`(判準:1 處,緊接 `pm !== null` 之判斷、先於 `getOptReader('w-syslog clear'`)。測試:`test/unit-clear.test.mjs`「讀取clear之opt期間再呼叫clear()」2 案。
 - 盤點:`git grep --untracked -nP "^(?!\s*(//|\*)).*\.flush\(" -- src`(排除註解行;判準 0 筆)
 - 測試:`test/unit-lifecycle.test.mjs`「READY 前大量寫入後 clear」(2 案,約 4.1MB、約 5.9MB)。**判準(2026-12-08 sl1015)不看牆鐘秒數**:clear 卡在 `flush(cb)`／`ready` 時只能由逾時分支結束,該分支必於 stderr 印 `w-syslog clear: timeout, worker terminated, some logs may be lost`(`src/WSyslog.mjs` 之逾時回呼);正常完成路徑(`transport.end()` → `'close'`)不印。故主斷言為「離開碼 0 且未被殺、stdout 有 `CLEAR-MS`(clear 已 resolve)、stderr 不含該註記、筆數完整」;`CLEAR-MS` 只附於失敗訊息供診斷,不作判準。筆數不是區分卡住之訊號(卡住之變異下資料已同步寫出,筆數仍完整)。**筆數完整受相依套件之上限約束**:thread-stream 之 `end()` 等 worker 消化至多 10 秒(`thread-stream/index.js:559-573`,每次 `Atomics.wait` 1 秒、第 10 次即 `destroy(stream, new Error('end() took too long (10s)'))`),機器過載使 worker 於 10 秒內消化不完約 4~6MB 時,clear 仍經 `'close'` 之正常路徑收尾(不印逾時註記),但資料遺失,stderr 印 `w-syslog transport error: Error: end() took too long (10s)`(負載實測:筆數 389~1328/14000,見 sl1015 報告)。此與舊牆鐘門檻(10 秒)偶發轉紅之耗時(實測 10379、10471、10745 ms,皆在 10 秒略上)吻合,推定為其成因(當時之 stderr 未保留,未直接證實;重現負載下 `CLEAR-MS` 12~13.6 秒且全數帶該標記)。故該標記出現時測試於斷言完「未經逾時分支、宿主存活、clear 已 resolve」後 `this.skip()`(pending,不計為通過)而不斷言筆數;標記不出現時筆數必須完整。子程序傳 `timeLimit: 30000` 作防卡死之寬鬆保護(約為全庫滿載實測最大值 10.7 秒之 3 倍,遠低於 clear 預設 60 秒與 `runNode` 之 90 秒殺行程上限;卡住時以逾時註記判紅,非以該值判紅)。該註記之存在由同檔 R11 兩案(`timeLimit: 1`)作正例佐證。
 
@@ -83,6 +84,7 @@
 ### R15 formatter 之 `final` 不可對已 destroyed/errored 之內層串流呼叫 `end`
 
 - 理由:會得 `ERR_STREAM_DESTROYED`,經 thread-stream 升級為主緒錯誤(run01 複審第 21 項)。
+- 2026-12-28 sl1726 起 `final` 不論有無呼叫 `end`,一律等全部內層串流 `'close'` 才回呼(R8 規則五);`end` 不帶回呼。
 - 盤點:`git grep -n "final(callback)" -A 8 -- src/formatter.mjs`
 - 測試:`test/unit-fdLog.test.mjs`「資料夾被換成檔案後結束無 ERR_STREAM_DESTROYED」。
 
@@ -96,11 +98,11 @@
 
 - 理由:原首次清理於 `WSyslog()` 內同步執行,其 `'delete'` 事件發出時尚無監聽者——承諾發事件、首批卻不可觀察之契約缺口(run03 §0.6 第 2 點;HEAD 即如此)。
 - 規則一:首次清理以 **`setImmediate`** 排到下一個事件迴圈輪次。理由:它晚於本輪同步碼與其後全部 microtask(含 `await` 已完成之 Promise),建立後同步或經此類 await 掛上之監聽器皆來得及;`process.nextTick`/`queueMicrotask` 會先於 await 之後續執行而錯過;`setTimeout(0)` 有最小延遲且與 I/O、setImmediate 之先後不定。該 Immediate **不 unref**:建立後即結束之短命腳本仍會清理一次;Immediate 只撐到下一輪,不使行程懸置。
-- 規則二:`clear()` 第一次被呼叫時(同步)即停止全部自動清理——取消尚未執行之首次清理(`clearImmediate`)並停止每小時清理(`clearInterval`);之後不再自動刪檔或發 `'delete'` 事件,亦不留懸置之計時器。兩者收斂在單一 `stopAutoClean`,不另寫第二處。手動 `cleanLogs()` 不受限(使用者顯式呼叫;`test/unit-fdLog.test.mjs` chdir 案依賴)。
-- 規則三:首次、每小時、手動清理為同一個 `cleanLogs`,其本體全包 try/catch(讀夾失敗記 stderr `WSyslog cleanLogs error:`;單檔刪除失敗或 `'delete'` 監聽器拋錯皆略過並續刪下一檔),延後執行不改變錯誤處置,也不會在 Immediate 內拋出未捕捉例外。
-- 盤點:`git grep -nE "setImmediate\(|clearImmediate\(|setInterval\(|clearInterval\(|stopAutoClean|^\s*cleanLogs\(\)" -- src/WSyslog.mjs`(判準:首次清理只經一處 `setImmediate` 排程、src 內無同步之 `cleanLogs()` 首次呼叫;`clearImmediate`、`clearInterval` 只在 `stopAutoClean` 內;`stopAutoClean` 只在 clear 開頭呼叫一次;其餘 `setImmediate(detach)` 屬 R8 規則四)。
+- 規則二:`clear()` 第一次被呼叫時(同步)即停止全部自動清理——取消尚未執行之首次清理(`clearImmediate`)並停止每小時清理(`clearInterval`);之後不再自動刪檔或發 `'delete'` 事件,亦不留懸置之計時器。兩者收斂在單一 `stopAutoClean`,不另寫第二處。**執行中之自動清理亦停**(2026-12-28 sl1726,晚於 1.0.111):`'delete'` 監聽器內呼叫 `clear()` 者,該次清理每刪一檔前看 `cleared`,其餘檔案保留、不再發事件。手動 `cleanLogs()` 不受限(使用者顯式呼叫;`test/unit-fdLog.test.mjs` chdir 案依賴),其監聽器內呼叫 `clear()` 者仍刪完。
+- 規則三:首次、每小時、手動清理為同一個 `cleanCore(auto)`(自動者經 `cleanAuto` 傳 true,公開之 `cleanLogs` 傳 false),其本體全包 try/catch(讀夾失敗記 stderr `WSyslog cleanLogs error:`;單檔刪除失敗或 `'delete'` 監聽器拋錯皆略過並續刪下一檔),延後執行不改變錯誤處置,也不會在 Immediate 內拋出未捕捉例外。
+- 盤點:`git grep -nE "setImmediate\(|clearImmediate\(|setInterval\(|clearInterval\(|stopAutoClean|cleanAuto|cleanCore\(" -- src/WSyslog.mjs`(判準,不計註解:首次清理只經一處 `setImmediate` 排程;`cleanAuto` 定義 1 處、使用 2 處〔`setImmediate` 之回呼內、`setInterval`〕;`cleanCore(` 呼叫 2 處〔`cleanLogs` 傳 false、`cleanAuto` 傳 true〕;`clearImmediate`、`clearInterval` 只在 `stopAutoClean` 內;`stopAutoClean` 只在 clear 開頭呼叫一次)。
 - 已知限制:建立後經 I/O 等待才掛上之監聽器可能收不到首批事件(K10);建立後同一輪次內即 `clear()` 或 `process.exit()` 者不執行首次清理(前者為規則二、後者行程已結束)。
-- 測試:`test/unit-cleanLogs.test.mjs`「首次清理於下一輪次執行」「首批事件:同步掛上」「首批事件:await 後掛上」「建立後立即 clear」。
+- 測試:`test/unit-cleanLogs.test.mjs`「首次清理於下一輪次執行」「首批事件:同步掛上」「首批事件:await 後掛上」「建立後立即 clear」、「首次清理／每小時清理之 delete 監聽器內呼叫 clear()」(每小時者以攔截 `setInterval` 取得其回呼)、「手動 cleanLogs() 不受 clear() 限制」。
 
 ### R21 「clear 後呼叫 log 方法」之文件(2026-12-28 改:兩個時段之行為已相同)
 

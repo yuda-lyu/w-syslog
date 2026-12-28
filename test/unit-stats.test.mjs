@@ -440,9 +440,11 @@ describe('WSyslog 本輪統計(getStats、resetStats)', function() {
         [[[1, 2]], '', ''],
         [[{ event: 'f16' }, new Error('E16')], 'f16', 'E16'], //第2引數為Error: 寫出與統計皆為其message(帳本K14)
         [[{ event: 'f17', msg: new Error('E17') }], 'f17', 'E17'], //msg值為Error
+        [[Object.assign(new Error(''), { message: 18 })], '', '18'], //第1引數為Error而message非字串: pino以message原值寫出(數字), 統計同之
+        [[{ event: 'f19', err: { message: 19 } }], 'f19', '19'], //無msg取err.message, 其值非字串者同上
     ]
 
-    it('R23: event與msg之取法對應pino之呼叫形式, 且與log檔實際寫出之msg逐案一致(物件、字串、數字、Error、物件加第2引數、值為Error等32種形式)', async function() {
+    it('R23: event與msg之取法對應pino之呼叫形式, 且與log檔實際寫出之msg逐案一致(物件、字串、數字、Error、物件加第2引數、值為Error等34種形式)', async function() {
         let { log, fdLog } = mk('forms', { statsKeep: 100 })
         for (let [args] of forms) {
             log.error(...args)

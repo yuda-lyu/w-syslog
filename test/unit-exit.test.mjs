@@ -32,10 +32,10 @@ ThreadStream.prototype.unref = function() {
     transport = this
     unref.call(this)
 }
-//multi-exit、many-exit須讀寫檔失敗之共享記憶體以條件同步, sab-起首者代formatter寫入之: 於建立前攔截其建構(以大小區別: 相依自身者為4MB與百餘位元組)
+//multi-exit、many-exit、clear-timeout-起首者須讀寫檔失敗之共享記憶體以條件同步, sab-起首者代formatter寫入之: 於建立前攔截其建構(以大小區別: 相依自身者為4MB與百餘位元組)
 let SAB = SharedArrayBuffer
 let sabFail = null
-if (scenario === 'multi-exit' || scenario === 'many-exit' || scenario.startsWith('sab-')) {
+if (scenario === 'multi-exit' || scenario === 'many-exit' || scenario.startsWith('clear-timeout-') || scenario.startsWith('sab-')) {
     globalThis.SharedArrayBuffer = class extends SAB {
         constructor(n) {
             super(n)
@@ -192,6 +192,24 @@ else if (scenario === 'multi-exit' || scenario === 'many-exit') {
     out('SEQ ' + JSON.stringify(JSON.parse(Buffer.from(sabFail, 8, Atomics.load(ia, 1)).toString('utf8')).map((r) => r.i)))
     process.exit(0)
 }
+else if (scenario.startsWith('clear-timeout-')) {
+    //主緒不讓出事件迴圈直到formatter記下失敗(其回報尚未送達), 其後之clear經逾時分支終止worker
+    let nap = new Int32Array(new SAB(4))
+    let t0 = Date.now()
+    write()
+    while (Atomics.load(new Int32Array(sabFail, 0, 1), 0) < 1 && Date.now() - t0 < 20000) {
+        transport.flushSync()
+        Atomics.wait(nap, 0, 0, 20)
+    }
+    out('WERR-BEFORE ' + nWerr)
+    let pm = log.clear({ timeLimit: 1 })
+    Atomics.wait(nap, 0, 0, 30)
+    await pm
+    if (scenario === 'clear-timeout-exit') {
+        process.exit(0)
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500))
+}
 else if (scenario.startsWith('sab-')) {
     //以跨版契約(R6)之格式代formatter寫入共享記憶體, 確定性驗主緒之結束時補發(不依賴寫檔失敗之時序與平台)
     let rec = (i, message) => ({ i, message, code: 'ETEST', syscall: 'write', path: null })
@@ -216,6 +234,76 @@ else if (scenario.startsWith('sab-')) {
             log.clear()
         })
     }
+    else if (scenario === 'sab-unrec') {
+        //未帶text之回報(formatter未能記入共享記憶體者)不計入共享記憶體之次數, 其後記入而未送達者仍須補發
+        transport.emit('wsyslogFormatterError', rec(1, 'EA: not recorded'))
+        fabricate(1, [rec(1, 'EB: pending')])
+    }
+    else if (scenario.startsWith('sab-read-')) {
+        //主緒讀取期間formatter仍在改寫: 以JSON.parse(讀出內容之後)與Atomics.wait(等待改寫完成)為接點, 於其內代formatter改寫
+        let ia = new Int32Array(sabFail, 0, 2)
+        let list = (from) => Array.from({ length: 8 }, (v, k) => rec(k + from, 'ERW' + (k + from))) //第1至8次與第2至9次之位元組數相同
+        let waits = []
+        let onWait = () => {}
+        let wait = Atomics.wait
+        Atomics.wait = (ta, ...args) => {
+            if (ta.buffer !== sabFail) {
+                return wait(ta, ...args)
+            }
+            waits.push(args)
+            onWait()
+            return 'timed-out'
+        }
+        let parse = JSON.parse
+        let onParse = (f) => {
+            JSON.parse = (s, ...rest) => {
+                let r = parse(s, ...rest)
+                if (!String(s).includes('ERW')) {
+                    return r
+                }
+                JSON.parse = parse
+                return f(r)
+            }
+        }
+        if (scenario === 'sab-read-busy') {
+            //讀取時改寫中(位元組數為0), 等待期間完成
+            fabricate(9, list(2))
+            let n = Atomics.load(ia, 1)
+            Atomics.store(ia, 1, 0)
+            onWait = () => Atomics.store(ia, 1, n)
+        }
+        else if (scenario === 'sab-read-done') {
+            //讀出第1至8次之後才改寫完成
+            fabricate(8, list(1))
+            onParse((r) => {
+                fabricate(9, list(2))
+                return r
+            })
+        }
+        else if (scenario === 'sab-read-mixed') {
+            //讀出期間改寫完成, 前半為舊內容而後半為新內容(少第5次)
+            fabricate(8, list(1))
+            onParse((r) => {
+                fabricate(9, list(2))
+                return [...r.slice(0, 4), ...list(2).slice(4)]
+            })
+        }
+        else if (scenario === 'sab-read-begun') {
+            //讀出第1至8次之後才開始改寫, 等待期間完成
+            fabricate(8, list(1))
+            onParse((r) => {
+                Atomics.store(ia, 1, 0)
+                return r
+            })
+            onWait = () => fabricate(9, list(2))
+        }
+        else {
+            //sab-read-stuck: 始終為改寫中(worker於改寫中被終止)
+            fabricate(1, [rec(1, 'ERW1')])
+            Atomics.store(ia, 1, 0)
+        }
+        process.on('exit', () => out('WAITS ' + JSON.stringify(waits)))
+    }
     else {
         //sab-host-hook: 排在本實例後之退出掛勾(使用端以pino所用之on-exit-leak-free登記者, 如其自身之pino transport)
         globalThis.hostRef = {}
@@ -227,7 +315,7 @@ else if (scenario.startsWith('sab-')) {
 `
 
 
-//childRaw.mjs之argv: fdLog mode; 直接以pino.transport載入formatter(舊版主緒之情形): mode 'none'不給sabFail, 'tiny'給容不下表頭者
+//childRaw.mjs之argv: fdLog mode; 直接以pino.transport載入formatter(舊版主緒之情形): mode 'none'不給sabFail, 'tiny'給容不下表頭者, 'small'給容得下表頭而容不下1次失敗者
 let childRaw = `import fs from 'fs'
 import { createRequire } from 'module'
 let pino = createRequire(${JSON.stringify(kit.urlSrcWSyslog)})('pino')
@@ -235,6 +323,9 @@ let [fdLog, mode] = process.argv.slice(2)
 let options = { interval: 'day', timeZone: 'UTC', fdLog }
 if (mode === 'tiny') {
     options.sabFail = new SharedArrayBuffer(4)
+}
+if (mode === 'small') {
+    options.sabFail = new SharedArrayBuffer(64)
 }
 let transport = pino.transport({ targets: [{ level: 'info', target: ${JSON.stringify(new URL('../src/formatter.mjs', import.meta.url).href)}, options }] })
 let got = ''
@@ -620,8 +711,64 @@ describe('WSyslog exit', function() {
         assert.ok(iHook >= 0 && iHook < r.stdout.indexOf('WERR '), `其後之掛勾須先執行完才發出: ${r.stdout} ${r.stderr}`)
     })
 
-    it('K16(R6): 主緒未給共享記憶體(舊版主緒)或其容不下表頭時, worker自行寫stderr且回報不帶text', async function() {
-        for (let mode of ['none', 'tiny']) {
+    it('K16(R8): 未記入共享記憶體之回報(不帶text)不抵銷其後已記入而未送達者, 結束時仍補發', async function() {
+        let r = await run(mkFd('k16-sab-unrec'), 'sab-unrec')
+        assert.strict.equal(r.code, 0, r.stderr)
+        assert.strict.deepEqual(werrs(r.stdout).map((e) => e.message), ['EA: not recorded', 'EB: pending'], `${r.stdout} ${r.stderr}`)
+        assert.strict.equal(count(r.stderr, 'w-syslog formatter error: EB: pending\n'), 1, r.stderr)
+    })
+
+    for (let [scenario, label] of [
+        ['sab-read-busy', '讀取時正在改寫'],
+        ['sab-read-done', '讀出後已改寫完成'],
+        ['sab-read-mixed', '讀出期間改寫完成而前後半新舊相混'],
+        ['sab-read-begun', '讀出後才開始改寫'],
+    ]) {
+        it(`K16(R8): 結束時worker仍在記錄失敗(${label}), 重讀後通報最近8次之詳情並記其餘次數`, async function() {
+            let r = await run(mkFd(`k16-${scenario}`), scenario)
+            assert.strict.equal(r.code, 0, r.stderr)
+            assert.strict.deepEqual(werrs(r.stdout).map((e) => e.message), ['ERW2', 'ERW3', 'ERW4', 'ERW5', 'ERW6', 'ERW7', 'ERW8', 'ERW9'], `${r.stdout} ${r.stderr}`)
+            assert.strict.equal(count(r.stderr, 'w-syslog: 1 earlier formatter errors not shown\n'), 1, r.stderr)
+        })
+    }
+
+    it('K16(R8): 結束時共享記憶體始終為改寫中者, 重讀5次(共至多100毫秒)後放棄, 仍通報一次(無詳情)', async function() {
+        let r = await run(mkFd('k16-sab-read-stuck'), 'sab-read-stuck')
+        assert.strict.equal(r.code, 0, r.stderr)
+        assert.strict.deepEqual(werrs(r.stdout).map((e) => e.message), ['w-syslog formatter error'], `${r.stdout} ${r.stderr}`)
+        assert.strict.equal(count(r.stderr, 'w-syslog formatter error: w-syslog formatter error\n'), 1, r.stderr)
+        assert.strict.equal(count(r.stderr, 'earlier formatter errors not shown'), 0, r.stderr)
+        //規則帳本R25規則四: 至多讀5次, 每次於位元組數(索引1)為0(改寫中)時至多等20毫秒
+        assert.strict.deepEqual(JSON.parse(r.stdout.match(/WAITS (.*)/)[1]), Array(5).fill([1, 0, 20]), r.stdout)
+    })
+
+    for (let [scenario, label] of [['clear-timeout-exit', '隨即process.exit()'], ['clear-timeout-wait', '繼續執行']]) {
+        it(`K16(R8): 寫檔失敗之回報未送達時clear()逾時終止worker, 其後${label}者仍通報, 不重複`, async function() {
+            let r = await run(mkFd(`k16-${scenario}`, 'occupied'), scenario)
+            assert.strict.equal(r.code, 0, r.stderr)
+            assert.ok(r.stdout.includes('WERR-BEFORE 0'), `前提: 呼叫clear時尚未送達: ${r.stdout}`)
+            assert.ok(r.stderr.includes('w-syslog clear: timeout, worker terminated'), `前提: 須經逾時分支: ${r.stderr}`)
+            let es = werrs(r.stdout).filter((e) => e.code === 'EISDIR')
+            assertTimes(es.length, `writeError: ${r.stdout} ${r.stderr}`)
+            assert.strict.equal(count(r.stderr, 'w-syslog formatter error:'), es.length, r.stderr)
+        })
+    }
+
+    for (let [scenario, n, extra] of [['burst-clear', 3, 'CLEARED'], ['natural', 1, '']]) {
+        it(`K16(R8): 關閉log檔時才失敗者(${scenario === 'natural' ? '自然退出' : 'clear()'})亦通報恰一次, 紀錄已寫出`, async function() {
+            let fd = mkFd(`k16-close-${scenario}`)
+            let r = await run(fd, scenario, 'close-fail')
+            assert.strict.equal(r.code, 0, r.stderr)
+            assert.ok(r.stdout.includes(extra), r.stdout)
+            assert.strict.equal(countX(fd), n, r.stderr)
+            assert.strict.deepEqual(werrs(r.stdout).map((e) => [e.code, e.syscall, e.message]), [['EIO', 'close', 'EIO: i/o error, close']], `${r.stdout} ${r.stderr}`)
+            assert.strict.equal(count(r.stderr, 'w-syslog formatter error:'), 1, r.stderr)
+            assert.strict.equal(count(r.stderr, kit.msgExitLoss), 0, r.stderr)
+        })
+    }
+
+    it('K16(R6): 主緒未給共享記憶體(舊版主緒)、其容不下表頭或容不下1次失敗時, worker自行寫stderr且回報不帶text', async function() {
+        for (let mode of ['none', 'tiny', 'small']) {
             let r = await kit.runNode([fpChildRaw, mkFd(`k16-raw-${mode}`, 'occupied'), mode], { timeout: 90000 })
             assert.strict.equal(r.code, 0, `${mode}: ${r.stderr}`)
             assert.strict.equal((r.stdout.match(/INFO (.*)/) || [])[1], JSON.stringify(['code', 'message', 'path', 'syscall']), `${mode}: ${r.stdout} ${r.stderr}`)

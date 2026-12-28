@@ -422,6 +422,41 @@ describe('WSyslog opt(R24)', function() {
         }
     })
 
+    it('R24規則二(V11): opt.debug、opt.funLog晚於全部業務鍵讀取, 各鍵只取一次(WSyslog與clear; 嚴格鍵無效而拋錯者亦同)', async function() {
+        //traceOpt, 以存取器記錄讀取順序之opt
+        let traceOpt = (o, seq) => {
+            let r = {}
+            for (let k of Object.keys(o)) {
+                Object.defineProperty(r, k, {
+                    enumerable: true,
+                    get() {
+                        seq.push(k)
+                        return o[k]
+                    },
+                })
+            }
+            return r
+        }
+        let keys = ['fdLog', 'timeZone', 'numKeep', 'interval', 'statsKeep', 'statsIgnoreEvents', 'debug', 'funLog']
+        let fd = path.join(fdRoot, 'read-order')
+        //鍵之宣告順序刻意相反, 使讀取順序只取決於被測函數
+        let vals = { funLog: () => {}, debug: true, statsIgnoreEvents: [], statsKeep: 3, interval: 'day', numKeep: 5, timeZone: 'UTC', fdLog: fd }
+
+        let seq = []
+        let { log, err } = tryCreate(traceOpt(vals, seq))
+        assert.strict.equal(err, null)
+        assert.strict.deepEqual(seq, keys)
+
+        let seqBad = []
+        let r = tryCreate(traceOpt({ ...vals, fdLog: '' }, seqBad))
+        assert.ok(r.err !== null && r.err.message === MSG_FD)
+        assert.strict.deepEqual(seqBad, keys)
+
+        let seqClear = []
+        await log.clear(traceOpt({ funLog: () => {}, debug: true, timeLimit: 60000 }, seqClear))
+        assert.strict.deepEqual(seqClear, ['timeLimit', 'debug', 'funLog'])
+    })
+
     it('R24: 嚴格鍵之拒收先於一般鍵之警告: numKeep無效時即使interval、statsKeep亦無效且debug為true, 亦不輸出任何警告', function() {
         let got = []
         let fd = path.join(fdRoot, 'strict-first')

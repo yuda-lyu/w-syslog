@@ -173,17 +173,28 @@ describe('WSyslog cleanLogs', function() {
         await log.clear()
     })
 
-    it('資料夾不存在時不崩', async function() {
-        //確保起始狀態為不存在
+    it('資料夾不存在時不崩: 建立後資料夾被移除者, cleanLogs()不拋錯、不印錯誤、不發delete事件', async function() {
         w.fsDeleteFolder(fdNoExist)
 
-        let log = null
-        assert.doesNotThrow(() => {
-            log = WSyslog({ fdLog: fdNoExist, numKeep: 5, interval: 'day' })
+        //WSyslog()同步建立資料夾, 故須於其後移除才走得到資料夾不存在之分支; 建立、移除、清理皆於同一輪次同步執行, 此時worker尚未開檔
+        let log = WSyslog({ fdLog: fdNoExist, numKeep: 5, interval: 'day' })
+        let dels = []
+        log.on('delete', (d) => dels.push(d))
+        fs.rmSync(fdNoExist, { recursive: true, force: true })
+        let lines = []
+        let consoleError = console.error
+        console.error = (...args) => lines.push(args)
+        try {
+            assert.strict.equal(fs.existsSync(fdNoExist), false, '前提: 呼叫當下資料夾須不存在')
             log.cleanLogs()
-        })
+        }
+        finally {
+            console.error = consoleError
+        }
+        assert.strict.deepEqual(lines, [], '資料夾不存在屬正常情形, 不印錯誤')
+        assert.strict.deepEqual(dels, [])
         await log.clear()
-        //pino formatter可能async建立資料夾, 由describe區塊的after hook統一清理
+        //worker之formatter會重建資料夾, 由describe區塊的after hook統一清理
     })
 
     it('忽略不符regex命名的檔', async function() {
@@ -271,6 +282,69 @@ describe('WSyslog cleanLogs', function() {
         ], 'microtask之後才掛上之監聽器須仍收到首批事件')
 
         await log.clear()
+    })
+
+    //seeds4、autoRuns, 於delete監聽器內呼叫clear()之各案共用: 4檔而numKeep為1, 應刪最舊之3檔
+    let seeds4 = ['2020-01-01.log', '2020-01-02.log', '2020-01-03.log', '2020-01-04.log']
+
+    for (let [label, mode] of [['首次清理', 'first'], ['每小時清理', 'hourly']]) {
+        it(`R20規則二: ${label}之delete監聽器內呼叫clear()時, 該次清理隨即停止, 其餘檔案保留且不再發事件`, async function() {
+            //每小時清理以攔截setInterval取得其回呼而直接執行, 不等一小時
+            let hourly = null
+            let setIntervalRaw = globalThis.setInterval
+            globalThis.setInterval = (fn, ms, ...rest) => {
+                if (ms === 60 * 60 * 1000) {
+                    hourly = fn
+                }
+                return setIntervalRaw(fn, ms, ...rest)
+            }
+            let log = null
+            try {
+                log = WSyslog({ fdLog, numKeep: 1, interval: 'day' })
+            }
+            finally {
+                globalThis.setInterval = setIntervalRaw
+            }
+            let deleted = []
+            let pm = null
+            if (mode === 'hourly') {
+                await nextTurn() //首次清理先過(此時尚無舊檔)
+            }
+            seedFiles(fdLog, seeds4)
+            log.on('delete', ({ fn }) => {
+                deleted.push(fn)
+                pm = log.clear()
+            })
+            if (mode === 'hourly') {
+                assert.ok(hourly !== null, '前提: 須取得每小時清理之回呼')
+                hourly()
+            }
+            else {
+                await nextTurn()
+            }
+            assert.strict.deepEqual(deleted, ['2020-01-01.log'], 'clear()之後不再發delete事件')
+            assert.strict.deepEqual(listSeed(fdLog, '2020-'), seeds4.slice(1), 'clear()之後不再刪檔')
+            await pm
+        })
+    }
+
+    it('R20規則二: 手動cleanLogs()不受clear()限制: 其delete監聽器內呼叫clear()者, 該次清理仍刪完; clear()之後呼叫者照常清理', async function() {
+        let log = WSyslog({ fdLog, numKeep: 1, interval: 'day' })
+        seedFiles(fdLog, seeds4)
+        let deleted = []
+        let pm = null
+        log.on('delete', ({ fn }) => {
+            deleted.push(fn)
+            pm = log.clear()
+        })
+        log.cleanLogs()
+        assert.strict.deepEqual(deleted, seeds4.slice(0, 3))
+        await pm
+        //clear()之後: 只剩2020-01-04與今日之檔, 補回舊檔後再手動清理
+        seedFiles(fdLog, seeds4.slice(0, 1))
+        deleted = []
+        log.cleanLogs()
+        assert.ok(deleted.includes('2020-01-01.log'), `clear()之後之手動清理須照常: ${deleted}`)
     })
 
     it('R20: 建立後立即clear()時不執行首次清理、不發delete事件, 行程可自然退出', async function() {

@@ -5,6 +5,7 @@ import { execFile } from 'child_process'
 import { fileURLToPath } from 'url'
 import _ from 'lodash-es'
 import w from 'wsemi'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import WSyslog from '../src/WSyslog.mjs'
 
 
@@ -110,6 +111,48 @@ describe('WSyslog clear', function() {
         let p3 = log.clear()
         assert.strict.equal(p1, p3)
     })
+
+    for (let [label, mode] of [['opt.timeLimit之存取器', 'getter'], ['opt.funLog', 'funLog']]) {
+        it(`R9: 讀取clear之opt期間(${label})再呼叫clear()者取得同一Promise且會resolve, 只收尾一次, 採用外層之timeLimit`, async function() {
+
+            getOptReader.resetWarned() //警告每行程只一次, 清除後funLog案才確定被呼叫
+            let log = WSyslog({ fdLog, interval: 'day' })
+            log.info({ event: 'reenter', msg: 'x' })
+            let lines = []
+            let consoleError = console.error
+            console.error = (...args) => lines.push(args)
+            let inner = []
+            let reenter = () => inner.push(log.clear({ timeLimit: 1 })) //內層之1毫秒不得生效
+            let opt = null
+            if (mode === 'getter') {
+                opt = {
+                    get timeLimit() {
+                        reenter()
+                        return 60000
+                    },
+                }
+            }
+            else {
+                opt = { timeLimit: 'bad', debug: true, funLog: reenter }
+            }
+            try {
+                let outer = log.clear(opt)
+                assert.strict.equal(inner.length, 1, '前提: 內層須恰被呼叫一次')
+                assert.strict.equal(inner[0], outer, '須為同一Promise')
+                //修前內層取得之Promise永不resolve, 故以計時器為上限而非直接等待
+                let guard = null
+                let r = await Promise.race([inner[0].then(() => 'resolved'), new Promise((resolve) => {
+                    guard = setTimeout(() => resolve('pending'), 30000)
+                })])
+                clearTimeout(guard)
+                assert.strict.equal(r, 'resolved')
+            }
+            finally {
+                console.error = consoleError
+            }
+            assert.strict.deepEqual(lines, [], '不得經逾時分支')
+        })
+    }
 
     it('子程序寫300筆log後clear, 行程自然退出且無漏筆', async function() {
 

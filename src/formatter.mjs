@@ -4,6 +4,7 @@ import { Writable } from 'stream'
 import { isMainThread, parentPort, workerData } from 'worker_threads'
 import get from 'lodash-es/get.js'
 import isestr from 'wsemi/src/isestr.mjs'
+import isstr from 'wsemi/src/isstr.mjs'
 import strleft from 'wsemi/src/strleft.mjs'
 import fsCreateFolder from 'wsemi/src/fsCreateFolder.mjs'
 import datems2str from 'wsemi/src/datems2str.mjs'
@@ -20,14 +21,15 @@ let inThreadStream = !isMainThread && parentPort !== null && !!get(workerData, '
 
 
 //寫檔失敗之共享記憶體(opt.sabFail, 由主緒給之SharedArrayBuffer; 格式須與src/WSyslog.mjs一致, 屬跨版契約R6只增不改):
-//Int32[0]為失敗次數, Int32[1]為JSON位元組數, 第FAIL_SAB_HEAD位元組起為JSON陣列: 最近FAIL_KEEP次失敗之{ i, message, code, syscall, path }, i為第幾次(自1起)
+//Int32[0]為失敗次數, Int32[1]為JSON位元組數(0為尚無內容或改寫中), 第FAIL_SAB_HEAD位元組起為JSON陣列: 最近至多FAIL_KEEP次失敗之{ i, message, code, syscall, path }, i為第幾次(自1起)
 //主緒於行程結束時(事件迴圈不再執行, 下列postMessage永不送達)同步讀取(R25)
 let FAIL_SAB_HEAD = 8
 let FAIL_KEEP = 8
-let FAIL_TEXT_MAX = 500 //各字串欄位至多保留字元數, 使JSON容於共享記憶體
+let FAIL_TEXT_MAX = 500 //各字串欄位至多保留字元數; 跳脫字元與多位元組字元仍可使JSON超出共享記憶體, 另由recordFail捨最舊者
 
 
-//recordFail, hist為本串流之失敗紀錄; 先寫內容後加次數, 使讀到新次數者讀得到內容; 回傳是否已記入, 未給sabFail(舊版主緒、直接呼叫formatter)時不記; 永不拋錯
+//recordFail, hist為本串流之失敗紀錄, info之各值須為字串或null; 回傳是否已記入, 未給sabFail(舊版主緒、直接呼叫formatter)或單次即容不下時不記; 永不拋錯
+//主緒可能同時讀取(R25): 改寫內容期間位元組數為0, 寫完才填回並加次數, 使讀到新次數者讀得到內容
 let recordFail = (sabFail, hist, info) => {
     try {
         if (!(sabFail instanceof SharedArrayBuffer)) {
@@ -38,11 +40,16 @@ let recordFail = (sabFail, hist, info) => {
         for (let [k, v] of Object.entries(info)) {
             t[k] = isestr(v) ? v.slice(0, FAIL_TEXT_MAX) : v
         }
+        let buf = Buffer.from(sabFail, FAIL_SAB_HEAD)
         hist.push(t)
-        if (hist.length > FAIL_KEEP) {
+        while (hist.length > FAIL_KEEP || Buffer.byteLength(JSON.stringify(hist)) > buf.length) {
             hist.shift()
+            if (hist.length === 0) {
+                return false
+            }
         }
-        let n = Buffer.from(sabFail, FAIL_SAB_HEAD).write(JSON.stringify(hist), 'utf8')
+        Atomics.store(ia, 1, 0)
+        let n = buf.write(JSON.stringify(hist), 'utf8')
         Atomics.store(ia, 1, n)
         Atomics.add(ia, 0, 1)
         return true
@@ -72,12 +79,17 @@ let textErr = (err) => {
 //(worker之console.error經主緒轉送, 與回報各自送達: 兩者皆印時, 緊接結束者可能同一失敗印兩行)
 let report = (err, sabFail, hist) => {
     let byMain = false
+    //getStr, 非字串者為null: 其值未必能以JSON或postMessage傳遞, 系統錯誤之此三欄皆為字串
+    let getStr = (k) => {
+        let v = get(err, k)
+        return isstr(v) ? v : null
+    }
     try {
         let info = {
             message: getErrorMessage(err),
-            code: get(err, 'code', null),
-            syscall: get(err, 'syscall', null),
-            path: get(err, 'path', null),
+            code: getStr('code'),
+            syscall: getStr('syscall'),
+            path: getStr('path'),
         }
         let recorded = recordFail(sabFail, hist, info) //先於postMessage, 主緒收到之事件數不超過共享記憶體之次數
         if (inThreadStream) {
@@ -122,8 +134,9 @@ async function formatter(opt) {
 
     let streamCurr = null
     let keyCurr = ''
+    let opened = new Set() //已建立而尚未發出'close'之內層串流(含切檔後結束中之舊檔), 供final等待其全部關閉
 
-    //reportOnce, 同一內層串流之失敗只回報一次: 其錯誤由寫入回呼(或結束回呼)與'error'事件兩處到達, 毀損後尚未重開檔前之後續寫入亦各帶錯誤
+    //reportOnce, 同一內層串流之失敗只回報一次: 其錯誤由寫入回呼與'error'事件兩處到達, 毀損後尚未重開檔前之後續寫入亦各帶錯誤
     let reported = new WeakSet()
     let histFail = []
     let reportOnce = (s, err) => {
@@ -174,6 +187,8 @@ async function formatter(opt) {
                     keyCurr = ''
                 }
             })
+            opened.add(s)
+            s.on('close', () => opened.delete(s))
             streamCurr = s
         }
     }
@@ -191,7 +206,7 @@ async function formatter(opt) {
                 //str, 須偵測Buffer轉字串
                 let str = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk)
 
-                //write, 內層錯誤於此回呼即回報(R8): 內層'error'事件晚於本回呼(須待fd關閉), 收尾可早於它而使worker結束、事件永不發出;
+                //write, 內層錯誤於此回呼即回報(R8): 內層'error'事件晚於本回呼(須待fd關閉), 行程可早於它而結束;
                 //錯誤不回傳給外層, 以免外層串流被destroy而worker隨之結束
                 let s = streamCurr
                 s.write(str, (err) => {
@@ -208,19 +223,24 @@ async function formatter(opt) {
         },
         final(callback) {
             //顯式關閉時將當前fs write stream flush並關閉, 確保worker退出前資料落盤且fd釋放
-            //內層已destroyed/errored時不可再end, 否則ERR_STREAM_DESTROYED經thread-stream升級為主緒錯誤(R15)
+            //內層已destroyed/errored時不再end(R15)
             let s = streamCurr
             if (s && !s.destroyed && !s.errored) {
-                //結束時才失敗者(如開檔失敗而無任何寫入)同於寫入回呼處理: 回報, 不傳給外層
-                s.end((err) => {
-                    if (err) {
-                        reportOnce(s, err)
-                    }
-                    callback()
-                })
+                s.end()
             }
-            else {
+            //等全部內層串流'close'才回呼(R8規則五): 開檔、寫入、關閉之失敗皆於'close'之前發出'error'而回報, 早於此回呼者worker即結束而不再回報; 失敗不傳給外層
+            let n = opened.size
+            if (n === 0) {
                 callback()
+                return
+            }
+            for (let v of opened) {
+                v.once('close', () => {
+                    n--
+                    if (n === 0) {
+                        callback()
+                    }
+                })
             }
         }
     })

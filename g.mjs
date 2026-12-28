@@ -25,7 +25,7 @@ let fp = _.get(vpfs, `0.path`, '')
 let jj = fs.readFileSync(fp, 'utf8')
 console.log(jj)
 // {"level":30,"time":1751780174415,"pid":24144,"hostname":"example-host","event":"runner","msg":"start"}
-// {"level":40,"time":1751780174415,"pid":24144,"hostname":"example-host","event":"monitor-memory","msg":"usage-high"}
+// {"level":40,"time":1751780174415,"pid":24144,"hostname":"example-host","event":"monitor-memory","msg":"usage-high","ratio":85.4}
 // {"level":50,"time":1751780174415,"pid":24144,"hostname":"example-host","event":"crash","msg":"db connection","code":500}
 
 
