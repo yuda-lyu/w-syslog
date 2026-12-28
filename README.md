@@ -50,7 +50,7 @@ log.info({ event: 'runner', msg: 'start' })
 log.warn({ event: 'monitor-memory', msg: 'usage-high', ratio: 85.4 })
 log.error({ event: 'crash', msg: 'db connection', code: 500 })
 
-await log.clear() //顯式關閉, flush殘餘log並終止transport worker, 之後不可再呼叫log方法
+await log.clear() //顯式關閉, flush殘餘log並終止transport worker, 之後呼叫log方法者不寫出
 
 let vpfs = w.fsTreeFolder('./_logs', { levelLimit: 1 }) //log檔皆直接位於fdLog下, 只列第1層
 // console.log('vpfs', vpfs)
@@ -81,7 +81,7 @@ let st = log.getStats()
 console.log(st.errorCount, st.errorByEvent, st.recent[0].msg)
 // => 1 { crash: 1 } db connection
 
-await log.clear() //寫出殘餘log並結束worker, 之後不可再呼叫log方法
+await log.clear() //寫出殘餘log並結束worker, 之後呼叫log方法者不寫出
 
 for (let fn of fs.readdirSync(fdLog)) {
     console.log(fs.readFileSync(`${fdLog}/${fn}`, 'utf8'))
@@ -94,7 +94,7 @@ fs.rmSync(fdLog, { recursive: true, force: true })
 - ES module: `import WSyslog from 'w-syslog'` or `import WSyslog from 'w-syslog/src/WSyslog.mjs'`.
 - CommonJS: `const WSyslog = require('w-syslog')` (`main` is `dist/w-syslog.umd.js`).
 - Call `await log.clear()` before the process exits to write the remaining logs. Without `clear()`, pino's exit hook writes them on a normal exit or `process.exit()`, but each of its two steps (`flushSync()` and `end()`) waits for the log worker for at most about 10 seconds, and it does not run when the process is killed by a signal or terminated forcibly, so long-running services should `await log.clear()` in their `SIGINT`/`SIGTERM` handlers. Neither way guarantees that every record was written, see Incomplete writes.
-- Do not call any log method after calling `clear()`: a call made while `clear()` is still pending is not written and emits `writeError`, and a call made after `clear()` has resolved makes the host process throw.
+- A log method called after `clear()` was called writes nothing and does not stop the process. The first such call of an instance writes one line to stderr (`w-syslog: a log method was called after clear(), the log was not written`) and emits one `writeError` with the same text; later calls are silent. The counters of `getStats()` still count them.
 - Every logger instance should be cleared; an instance discarded without `clear()` keeps its worker.
 
 ## Options
@@ -187,6 +187,9 @@ if (st.errorCount > 0) {
 - If `fdLog` is a symlink or junction, `cleanLogs` follows it and deletes old files according to `numKeep`.
 
 ## Breaking changes
+After 1.0.110 / 晚於 1.0.110:
+- A log method called after `clear()` has resolved no longer makes the process throw (`the worker has exited`): the log is not written, and the first such call is reported once on stderr and with one `writeError` (see Usage). A call made while `clear()` is still pending is reported with the same text instead of `the worker is ending`. What to do: nothing, unless your code relied on the process ending or matched the old text.
+
 After 1.0.108 / 晚於 1.0.108 (these changes come with wsemi 1.9.128):
 - On Windows, `WSyslog()` throws `w-syslog: can not create fdLog` when `fdLog` does not exist and a part of its path ends with a dot or a space, or is a reserved device name without an extension (`CON`, `NUL`, `COM1`, ...). Before: the folder was created, but most other programs could not open or delete it. An existing folder with such a name is still used. What to do: change the name.
 - The `(code X)` part of the `fdLog` creation error is now shown for every system error name of Node.js, for example `UNKNOWN`, `EOF` and `ENXIO`. Before: these codes were left out. What to do: match the prefix `w-syslog: can not create fdLog` instead of the whole text.

@@ -13,6 +13,8 @@ let fdLog = './_logs_clear_test'
 let fdLogChild = './_logs_clear_child' //子程序fixture用, 實際為`${fdLogChild}_${i}`
 let fdLogStress = './_logs_clear_stress'
 let fdLogAfter = './_logs_clear_after'
+let fdLogAfter2 = './_logs_clear_after2'
+let MSG_AFTER_CLEAR = 'w-syslog: a log method was called after clear(), the log was not written'
 
 
 //fixture路徑錨定於本測試檔位置, 不受cwd影響
@@ -49,6 +51,7 @@ function countLogLines(folder) {
 function cleanAll() {
     w.fsDeleteFolder(fdLog)
     w.fsDeleteFolder(fdLogAfter)
+    w.fsDeleteFolder(fdLogAfter2)
     for (let i = 0; i < 10; i++) {
         w.fsDeleteFolder(`${fdLogChild}_${i}`)
         w.fsDeleteFolder(`${fdLogStress}_${i}`)
@@ -132,13 +135,56 @@ describe('WSyslog clear', function() {
         }
     })
 
-    it('clear後再寫log, 非同步丟the worker has exited(子程序exit非0)', async function() {
+    //R8規則四: 自呼叫clear起, log方法不寫出、不終止宿主, 首次以stderr一列與一次writeError告知
+
+    it('clear 之後(已完成)再寫log: 行程不終止, 該筆不寫出, stderr只告知一次', async function() {
 
         let { code, killed, stderr } = await runNode([fpFxAfter, fdLogAfter])
 
         assert.strict.equal(killed, false, `子程序應自行結束而非被逾時終止, stderr=${stderr}`)
-        assert.notStrictEqual(code, 0, 'clear後再寫log的子程序應以非0退出')
-        assert.ok(stderr.includes('the worker has exited'), `stderr應含'the worker has exited', 實得: ${stderr}`)
+        assert.strict.equal(code, 0, stderr)
+        assert.strict.equal(stderr.split(MSG_AFTER_CLEAR).length - 1, 1, `stderr應恰有一次告知, 實得: ${stderr}`)
+        assert.ok(!stderr.includes('the worker has exited'), stderr)
+        assert.strict.equal(countLogLines(fdLogAfter), 1, '只有clear之前之一筆')
+    })
+
+    it('clear 之後(進行中與已完成)各等級之log皆不寫出, 只發一次writeError, 未啟用之等級不告知, 統計照計', async function() {
+
+        let log = WSyslog({ fdLog: fdLogAfter2, interval: 'day' })
+        let errs = []
+        log.on('writeError', (err) => errs.push(err.message))
+        log.info({ event: 'a', msg: 'before' })
+
+        let pm = log.clear()
+        log.debug({ event: 'b', msg: 'pending debug' })
+        assert.strict.deepEqual(errs, [], '預設未啟用之等級本就不寫出, 不告知')
+        log.error({ event: 'b', msg: 'pending error' })
+        await pm
+        log.warn({ event: 'c', msg: 'after' })
+        log.fatal({ event: 'c', msg: 'after' })
+        await w.delay(300)
+
+        assert.strict.deepEqual(errs, [MSG_AFTER_CLEAR])
+        assert.strict.equal(countLogLines(fdLogAfter2), 1)
+        let c = log.getStats().count
+        assert.strict.deepEqual([c.info, c.error, c.warn, c.fatal], [1, 1, 1, 1])
+    })
+
+    it('clear 之後, writeError之監聽器拋錯或再寫log者, 不影響宿主亦不重入', async function() {
+
+        let log = WSyslog({ fdLog: fdLogAfter2, interval: 'day' })
+        let n = 0
+        log.on('writeError', () => {
+            n++
+            log.error({ event: 'again', msg: 'x' })
+            throw new Error('listener')
+        })
+        await log.clear()
+        log.error({ event: 'c', msg: 'after' })
+        log.error({ event: 'c', msg: 'after' })
+        await w.delay(100)
+
+        assert.strict.equal(n, 1)
     })
 
 })

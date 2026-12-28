@@ -102,10 +102,10 @@
 - 已知限制:建立後經 I/O 等待才掛上之監聽器可能收不到首批事件(K10);建立後同一輪次內即 `clear()` 或 `process.exit()` 者不執行首次清理(前者為規則二、後者行程已結束)。
 - 測試:`test/unit-cleanLogs.test.mjs`「首次清理於下一輪次執行」「首批事件:同步掛上」「首批事件:await 後掛上」「建立後立即 clear」。
 
-### R21 「clear 後呼叫 log 方法」之文件須區分兩個時段(run04 裁示)
+### R21 「clear 後呼叫 log 方法」之文件(2026-12-28 改:兩個時段之行為已相同)
 
-- 規則:JSDoc(`src/WSyslog.mjs` 之 `@returns`)與 README〈Usage〉須寫明:clear 進行中(尚未 resolve)呼叫者不寫出並觸發 `writeError`;clear 完成後呼叫者宿主拋錯。行為不變(R8 規則四)。
+- 規則:JSDoc(`src/WSyslog.mjs` 之 `@returns`)與 README〈Usage〉須寫明:自呼叫 `clear()` 起,log 方法不寫出、不終止行程,首次以 stderr 一列與一次 `writeError` 告知(R8 規則四).
 - 依據:run03 實跑(`tmp/probe/run03-events.mjs` 之 during-clear、after-clear)。
 - 例外(讀碼推論,未實測):transport 已自行關閉(worker 以 0 結束且未發 `'error'`)時 clear 立即完成(`src/WSyslog.mjs` clear 之 closed/destroyed 分支),不存在「進行中」時段。
 - 盤點:`git grep -n "writeError" -- README.md src/WSyslog.mjs`(判準:README〈Usage〉與 JSDoc 各有一句區分兩時段)。
-- 測試:無專屬測試(文件規則);行為由 `test/unit-clear.test.mjs`「clear後再寫log」與 run03 探測涵蓋。
+- 測試:行為由 `test/unit-clear.test.mjs`「clear 之後」三案涵蓋.

@@ -59,7 +59,7 @@
 | R5 | `toolg/gDistRollup.mjs` 之 external 與 globals(`'pino'`);`src/WSyslog.mjs:365-367`(瀏覽器版 pino 同步拋) | 已套 |
 | R6 | `src/WSyslog.mjs` options(名稱與語意不變,`fdLog` 改傳絕對路徑仍為字串);事件名 `wsyslogFormatterError`(`src/WSyslog.mjs`、`src/formatter.mjs` 各一處);sk1209 只增:options 之 `sabFail`、事件參數之 `text`(任一端為舊版者忽略之,見 R25 規則五) | 已套 |
 | R7 | `test/tools/kit.mjs` 之 `buildPkg`(副本 + spawn 執行 `toolg/gDistRollup.mjs`)、`test/unit-bundle.test.mjs` | 已套 |
-| R8 | 規則一 `src/WSyslog.mjs:372-377`(訊息 `msgCreateFail` :119-129);規則二 `src/formatter.mjs:167-178`(切檔重建、內層 error 監聽)、:30-96(`recordFail`、`textErr`、`report`);規則三 `src/WSyslog.mjs:426-461`(監聽與轉發;`emitWriteError` :429-436 為唯一轉發點,事件名 `writeError`)、:735-737(dead 後不寫);規則四 `src/WSyslog.mjs:535-538`、:618-633(close 後隔一個 setImmediate 才移除);規則五 `src/formatter.mjs:126-135`(`reportOnce`)、:172、:199(寫入回呼)、:217(結束回呼) | 已套 |
+| R8 | 規則一 `src/WSyslog.mjs:372-377`(訊息 `msgCreateFail` :119-129);規則二 `src/formatter.mjs:167-178`(切檔重建、內層 error 監聽)、:30-96(`recordFail`、`textErr`、`report`);規則三 `src/WSyslog.mjs:426-461`(監聽與轉發;`emitWriteError` :429-436 為唯一轉發點,事件名 `writeError`)、:735-737(dead 後不寫);規則四 `src/WSyslog.mjs` 之 `cleared`、`noticeAfterClear` 與 `wrap` 內之判斷;規則五 `src/formatter.mjs:126-135`(`reportOnce`)、:172、:199(寫入回呼)、:217(結束回呼) | 已套 |
 | R9 | `src/WSyslog.mjs` clear(盤點 `.flush(` 0 筆) | 已套 |
 | R10 | `src/WSyslog.mjs:420` | 已套 |
 | R11 | `src/WSyslog.mjs:637`(terminate 時 R8 之監聽仍在) | 已套 |
@@ -72,7 +72,7 @@
 | R18 | `src/WSyslog.mjs:328`、:342(`rd.strict`、`rd` 之預設);`src/formatter.mjs:103-106`、:109-112 | 刻意不收斂(兩處值相同) |
 | R19 | `src/WSyslog.mjs:431`(`writeError`)、:567(`'delete'`)、:730(等級事件,`wrap` 經 :744-749 套六等級);文件站點 `src/WSyslog.mjs:283`(JSDoc)、`README.md`〈Errors〉;盤點 `emit('error'` 0 筆 | 已套 |
 | R20 | 首次清理 `src/WSyslog.mjs:583-586`(唯一一處 `setImmediate` 排程,其內 :585 為 src 唯一之 `cleanLogs()` 呼叫);每小時 :589-591;`stopAutoClean` :595-601(`clearImmediate` 與 `clearInterval` 只在此);clear 開頭 :611 呼叫一次;fin 內已無 `clearInterval`;文件站點 `src/WSyslog.mjs:283`、`README.md`〈Notes〉 | 已套 |
-| R21 | `src/WSyslog.mjs:283`(JSDoc,clear 進行中/完成後)、:604-605(clear 之註解);`README.md`〈Usage〉 | 已套 |
+| R21 | `src/WSyslog.mjs` 之 JSDoc `@returns` 與 `clear` 之註解;`README.md`〈Usage〉 | 已套 |
 | R22 | `src/WSyslog.mjs:305`(JSDoc 範例)、`README.md:55`、`g.mjs:20`、`test/unit-basic.test.mjs:24`、`test/unit-clear.test.mjs:80`(皆 `{ levelLimit: 1 }`) | 已套 |
 | R24 | `src/WSyslog.mjs:101-103`(`isTimeZone`)、:39-40(`CLEAR_TIME_LIMIT_*`)、:119-129(`msgCreateFail`)、:325(`getOptReader`)、:328-332(fdLog)、:336(timeZone)、:339(numKeep 之 `rd.strictInt`)、:342(interval)、:344-348(numKeep 之預設)、:374-377(fdLog 不可建立之訊息)、:614-615(clear 之 `timeLimit`);文件站點 JSDoc :274-283、`README.md`〈Options〉、〈Breaking changes〉 | 已套(逐鍵表見 R24 規則一) |
 | R23 | `src/WSyslog.mjs:132-267`(`STATS_*` 常數、`cutText`、`errMsgText` :157-165、`serializeMsg` :168-177、`toText`、`maskText`、`pickEventMsg`、`snapIgnoreEvents`);:541(`pino({ serializers: { msg: serializeMsg } }, transport)`,K14);:350-362(兩個 opt 鍵之讀取,共用 R24 之 `rd`);:667-716(`resetStats`、`recordStats`、`getStats`);:728(`wrap` 內先於 `ev.emit` 呼叫);:752-753(`ev.getStats`、`ev.resetStats`);文件站點 JSDoc :279-283、:297-301、`README.md`〈Run statistics〉 | 已套 |
@@ -83,7 +83,7 @@
 | 測試檔 | 涵蓋規則 | 案數 |
 |---|---|---|
 | `test/unit-basic.test.mjs`(原 basic) | U1 寫出 | 1 |
-| `test/unit-clear.test.mjs`(原 clear) | clear 語意、冪等、子程序退出、壓測、clear 後再寫殺宿主(R8 規則四) | 5 |
+| `test/unit-clear.test.mjs`(原 clear) | clear 語意、冪等、子程序退出、壓測、clear 之後再寫不寫出且宿主存活(R8 規則四) | 7 |
 | `test/unit-cleanLogs.test.mjs`(原 cleanLogs) | numKeep、delete 事件之 fp 格式(R17 相容)、R20(首次清理於下一輪次、首批事件同步/await 後可收、建立後立即 clear 不清理且可退出) | 9 |
 | `test/unit-timeZone.test.mjs`(原 timeZone) | timeZone 檔名(真實時間) | 2 |
 | `test/unit-timeZoneDst.test.mjs` | R12 規則二(日期鍵與系統時區及其夏令時間無關:子程序以 `env.TZ` 指定系統時區、假時鐘、`test/fixtures/dst-key.mjs`;春季空窗 hr/day、秋季重複小時、與系統時區相同、未給、系統無夏令、Pacific/Apia 跳日、系統 6 種 × timeZone 7 種之格網、無效 timeZone 直呼 formatter 拋錯、`isTimeZone` 接受者必建得出鍵) | 10 |
