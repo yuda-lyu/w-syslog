@@ -1,8 +1,8 @@
 # 狀態(現況)
 
-本檔記當前已開發功能之最新狀態:各功能做到哪裡、對應之規則帳本條目與測試檔、已知缺口與待辦、最近一次驗證或發布之版本.只記現況,不寫過程(過程見 `sgud/exp/experience.md`).更新:2026-12-28.
+本檔記當前已開發功能之最新狀態:各功能做到哪裡、對應之規則帳本條目與測試檔、已知缺口與待辦、最近一次驗證或發布之版本.只記現況,不寫過程(過程見 `sgud/exp/experience.md`).更新:2026-12-29.
 
-- 套件:`w-syslog`(基於 pino 之 Node.js 日誌輸出器,依日或時分檔儲存);`package.json` 版本 1.0.111;相依 `wsemi` `^1.9.129`(已裝 1.9.129)、`pino` `^10.4.0`(已裝 10.4.0,其 `thread-stream` 4.2.0)。`package.json` 本就未列 `dayjs`(舊碼之 dayjs 為 wsemi 之相依),`src/` 已無 dayjs 引用。`dist/` 與 `docs/` 由發布列重建,本輪未動。
+- 套件:`w-syslog`(基於 pino 之 Node.js 日誌輸出器,依日或時分檔儲存);`package.json` 版本 1.0.112;相依 `wsemi` `^1.9.129`(已裝 1.9.129)、`pino` `^10.4.0`(已裝 10.4.0,其 `thread-stream` 4.2.0)。`dist/` 與 `docs/` 由發布列重建,本輪未動。
 - 發布與建置腳本:`toolg/` 依 dspec〈自有套件之發布與建置腳本〉標準寫法——`addVersion.mjs`、`modifyReadme.mjs`、`cleanFolder.mjs`(`cleanFolder('dist')`、`cleanFolder('docs')`)、`gDistRollup.mjs`(`'./src'`、`'./dist'`,選項寫於本檔)。無 `distRollupOpt.mjs`;`script.txt` 由使用者維護。
 
 ## 功能與規則對照
@@ -13,6 +13,7 @@
 | formatter 解析(含被下游打包;上一層 `package.json` 以 wsemi `fsReadJson` 判定是否為本套件) | R4、R13 | `test/unit-resolveFormatter.test.mjs`(9 案;BOM 開頭之 `package.json` 依去 BOM 後之內容判定,wsemi 1.9.111 起,2026-12-09 sk1209b)、`test/unit-pathchars.test.mjs` | 已套 |
 | 建置產物(dist 三支 umd、external) | R5、R7 | `test/unit-bundle.test.mjs` 之「建置(R5)」「建置(R7)」(副本並指定 cwd 執行 `toolg/gDistRollup.mjs`) | 已套 |
 | log 資料夾與寫檔失敗政策、`writeError` 事件(開檔、寫入、關閉之失敗皆回報、每一內層串流只回報一次;收尾等全部 log 檔關閉) | R8(含規則五)、R12、R14、R15、R17、R19 | `test/unit-fdLog.test.mjs`、`test/unit-exit.test.mjs`、`test/unit-formatterFail.test.mjs` | 已套(關閉時失敗者:晚於 1.0.111) |
+| 對外事件(等級事件、`'delete'`、`writeError`)之監聽者互相隔離:一個拋錯或回傳被拒之 Promise 時,其餘照常收到,不影響寫檔與宿主,每實例於 stderr 告知一次 | R19 規則二 | `test/unit-listener.test.mjs`(4 案) | 已套(晚於 1.0.112) |
 | `clear()` 與行程結束之生命週期(冪等,含讀取其 opt 期間之重入) | R9、R10、R11、R12 | `test/unit-lifecycle.test.mjs`、`test/unit-clear.test.mjs` | 已套(重入:晚於 1.0.111) |
 | 行程結束時之可觀察性:未能確認寫出完成者 stderr 印固定訊息(資料完整時不印);結束中未送達之寫檔失敗同步補發 `writeError` 與 stderr | R25 | `test/unit-exit.test.mjs`(41 案;故障注入 `test/fixtures/preload-ts-worker.mjs`)、`test/unit-formatterFail.test.mjs`(7 案)、`test/unit-bundle.test.mjs`(打包版 2 案) | 已套(共享記憶體之內容恆為完整 JSON、讀取端遇改寫中者重讀:晚於 1.0.111;POSIX 路徑未實跑;殘留限制見規則帳本 §四) |
 | 自動清理(首次延後、clear 即停〔含進行中之自動清理〕)、numKeep | R20 | `test/unit-cleanLogs.test.mjs` | 已套(進行中即停:晚於 1.0.111) |
@@ -20,13 +21,14 @@
 | 日期鍵(log 檔名之日期與小時)與系統時區及其夏令時間無關:由 wsemi `datems2strTZ`／`datems2str`(指定時區用 Intl、系統時區用內建 Date 本地欄位)取牆鐘,不經系統時區解析牆鐘字串;時區無效時拋錯、不建 `.log` 空鍵 | R12 規則二 | `test/unit-timeZoneDst.test.mjs`(10 案,子程序以 `env.TZ` 指定系統時區並於假時鐘下以 formatter 建檔;`test/fixtures/dst-key.mjs`) | 已套(2026-12-07 sl916,第 916 項,承 wsemi 下游盤查 SL1:系統時區有夏令時間而 `opt.timeZone` 相異時,春季空窗那一小時之檔名偏 1 小時,已修;SL2~SL8 為改用 wsemi 函數,除 SL4 之錯誤碼白名單變嚴外行為保持,見規則帳本 R12 規則二、R24 與 §五) |
 | `clear()` 之後呼叫 log 方法:不寫出、宿主存活、告知一次(2026-12-28 起,晚於 1.0.110) | R8 規則四、R21 | `test/unit-clear.test.mjs` | 已套 |
 | 範例與測試以 wsemi 列舉 log 資料夾須明示層數(wsemi 1.9.80 起) | R22 | `test/unit-basic.test.mjs`、`test/unit-clear.test.mjs` | 已套(5 處皆 `{ levelLimit: 1 }`;`src/` 執行碼 0 處) |
-| 本輪統計 `getStats()`、`resetStats()`(各級計數、依 event 計數、最近之 fatal/error 紀錄;`opt.statsKeep`、`opt.statsIgnoreEvents`;msg 與 event 遮憑證與截斷) | R23 | `test/unit-stats.test.mjs` | 已套(2026-11-30 sw740,使用端提議 Gitea #244;純新增;2026-12-01 sl789:`statsKeep` 改 `rd.int`;2026-12-07 sl916:29 案,補 Error 值引數之特徵測試〔K14〕;2026-12-07 sl916b:K14 改為 Error 值之 `msg` 寫出與統計皆為其 `message` 字串〔寫出經 pino `serializers.msg`〕,案數不變;2026-12-28 sl1726 `forms` 增為 34 種) |
-| opt 之各鍵經 wsemi `getOptReader` 讀取(2026-12-02 sl795,第 795 項):`fdLog`、`timeZone`、`numKeep` 為嚴格鍵(給了而無效即同步拋 V19 固定訊息、先於任何寫入;opt 非一般物件亦拒);`interval`、`clear` 之 `timeLimit` 依 K3(改用預設,debug 警告);繼承之鍵不讀;`debug`、`funLog` 於其他鍵之後讀取(晚於 1.0.111) | R24(取代 R23 規則六「既有四鍵讀法不動」) | `test/unit-opt.test.mjs`(15 案)、`test/unit-lifecycle.test.mjs`(R12 案)、`test/unit-stats.test.mjs`(V4 案) | 已套(行為改變見規則帳本 §五與 README〈Breaking changes〉;有效輸入不變);2026-12-02 sl795b(主控裁定乙):`fdLog` 不可建立之訊息改為固定詞彙加系統錯誤碼、不帶路徑(`test/unit-fdLog.test.mjs` 2 案) |
+| 本輪統計 `getStats()`、`resetStats()`(各級計數、依 event 計數、最近之 fatal/error 紀錄;`opt.statsKeep`、`opt.statsIgnoreEvents`;msg 與 event 遮憑證與截斷) | R23 | `test/unit-stats.test.mjs` | 已套(2026-11-30 sw740,使用端提議 Gitea #244;純新增;2026-12-01 sl789:`statsKeep` 改 `rd.int`;2026-12-07 sl916:29 案,補 Error 值引數之特徵測試〔K14〕;2026-12-07 sl916b:K14 改為 Error 值之 `msg` 寫出與統計皆為其 `message` 字串〔寫出經 pino `serializers.msg`〕,案數不變;2026-12-28 sl1726 `forms` 增為 34 種;晚於 1.0.112:`Date`、包裝物件、帶 `toJSON` 者取其寫出之值,33 案) |
+| opt 之各鍵經 wsemi `getOptReader` 讀取(2026-12-02 sl795,第 795 項):`fdLog`、`timeZone`、`numKeep` 為嚴格鍵(給了而無效即同步拋 V19 固定訊息、先於任何寫入;opt 非一般物件亦拒);`interval`、`clear` 之 `timeLimit` 依 K3(改用預設,debug 警告);繼承之鍵不讀;`debug`、`funLog` 於其他鍵之後讀取(晚於 1.0.111) | R24(取代 R23 規則六「既有四鍵讀法不動」) | `test/unit-opt.test.mjs`(16 案)、`test/unit-lifecycle.test.mjs`(R12 案)、`test/unit-stats.test.mjs`(V4 案) | 已套(行為改變見規則帳本 §五與 README〈Breaking changes〉;有效輸入不變);2026-12-02 sl795b(主控裁定乙):`fdLog` 不可建立之訊息改為固定詞彙加系統錯誤碼、不帶路徑(`test/unit-fdLog.test.mjs` 2 案) |
 
 ## 測試
 
-- `npm test`(`mocha --parallel "test/*.test.mjs" --timeout 180000`):2026-12-28 sl1726 起 176 案(各檔案數見規則帳本 §三之一)。2026-12-09 sk1209 時 148 案(新增 `unit-exit` 31 案、`unit-bundle` 2 案、`unit-lifecycle` 1 案)。其前:2026-12-07 sl916 改後 114 案,sl916b 案數不變(`unit-stats` 之 K14 案改為斷言寫出與統計一致、`forms` 加 2 種)(sl916 新增 `unit-timeZoneDst` 10 案、`unit-resolveFormatter` 1 案〔上一層 `package.json` 之 15 種無法判定變體〕、`unit-stats` 1 案〔mutcheck 補:值為 Error 物件之引數之特徵測試,K14〕、`unit-fdLog` 1 案〔外審後補:於同步區間替換 `fs.mkdirSync` 注入 10 種錯誤碼,確定性驗 SL4 白名單兩向,不隨平台〕;`unit-fdLog` 原固定訊息案依 `getDiagBriefErr` 判定附碼與否〔白名單內附、外不附,兩種平台皆可〕並加一項 `writeError` 訊息斷言;`unit-timeZoneDst` 末案容忍初始化與寫入跨整點)。2026-12-02 sl795b 時為 101 案(sl795 新增 `unit-opt` 14 案,`unit-lifecycle` 之 R12 案、`unit-stats` 之 V4 案改寫;sl795b 於 `unit-fdLog` 新增 2 案)。
-- 最近一次驗證:2026-12-28 sl1726(晚於 1.0.111 之工作樹;Windows、Node 26.15.1、wsemi 1.9.129):`npm test` 176 過、0 紅、0 略過;受影響之六檔於改前之 `src` 上 21 紅;新舊對拍 60 案 9,646 列,唯一差異為既有之時序二擇一;mutcheck 166 項殺 152、存活 14 項皆等價;eslint 0 項、`private-guard` CLEAN。主控驗收:另寫之隨機檢查 180 組(寫入後以三種方式結束並逐列核對、關檔失敗、讀取 opt 期間再呼叫 `clear()`、清理中呼叫 `clear()`)無不符,同一程式於改前之 `src` 可測出;下游 w-web-api、w-web-perm、w-web-sso 之 log 相關測試 115 案以本工作樹跑皆過。未做:POSIX 實跑、另一種配置之全套、外審(任務書未要求)。
+- `npm test`(`mocha --parallel "test/*.test.mjs" --timeout 180000`):2026-12-29 起 186 案(sy1839 為 185 案,主控驗收時於 `unit-stats` 加 1 案;各檔案數見規則帳本 §三之一);2026-12-28 sl1726 時 176 案。2026-12-09 sk1209 時 148 案(新增 `unit-exit` 31 案、`unit-bundle` 2 案、`unit-lifecycle` 1 案)。其前:2026-12-07 sl916 改後 114 案,sl916b 案數不變(`unit-stats` 之 K14 案改為斷言寫出與統計一致、`forms` 加 2 種)(sl916 新增 `unit-timeZoneDst` 10 案、`unit-resolveFormatter` 1 案〔上一層 `package.json` 之 15 種無法判定變體〕、`unit-stats` 1 案〔mutcheck 補:值為 Error 物件之引數之特徵測試,K14〕、`unit-fdLog` 1 案〔外審後補:於同步區間替換 `fs.mkdirSync` 注入 10 種錯誤碼,確定性驗 SL4 白名單兩向,不隨平台〕;`unit-fdLog` 原固定訊息案依 `getDiagBriefErr` 判定附碼與否〔白名單內附、外不附,兩種平台皆可〕並加一項 `writeError` 訊息斷言;`unit-timeZoneDst` 末案容忍初始化與寫入跨整點)。2026-12-02 sl795b 時為 101 案(sl795 新增 `unit-opt` 14 案,`unit-lifecycle` 之 R12 案、`unit-stats` 之 V4 案改寫;sl795b 於 `unit-fdLog` 新增 2 案)。
+- 最近一次驗證:2026-12-29 sy1839(晚於 1.0.112 之工作樹;Windows、Node 26.15.1、wsemi 1.9.129):`npm test` 185 過、0 紅、0 略過;五個受影響之測試檔於改前之 `src` 上 8 紅 93 綠;有效輸入新舊對拍 5 組各 600 筆差異 0;逐項改回 18 項皆轉紅;mutcheck 149 項殺 148、存活 1 項等價;寫 10 萬筆至檔案之耗時無可測之差;eslint 0 項、`readme-lint` 與 `private-guard` 通過。未做:POSIX 實跑、另一種配置之全套、連跑 5 次、外審(任務書未要求)。主控驗收:另寫之對照程式(每組以隨機引數寫 4,000 筆,逐筆比對 log 檔之內容與 `getStats()` 之文字)測出 msg 為 Symbol、或其 `toJSON` 回傳 `undefined`/函數/Symbol 者整筆不見於 log 檔,已修(R23 規則三之4);修後 `src` 與重建之 `dist` 各兩組皆無遺漏、無不符;`npm test` 186 過、0 紅、0 略過。
+- 其前:2026-12-28 sl1726(晚於 1.0.111 之工作樹;Windows、Node 26.15.1、wsemi 1.9.129):`npm test` 176 過、0 紅、0 略過;受影響之六檔於改前之 `src` 上 21 紅;新舊對拍 60 案 9,646 列,唯一差異為既有之時序二擇一;mutcheck 166 項殺 152、存活 14 項皆等價;eslint 0 項、`private-guard` CLEAN。主控驗收:另寫之隨機檢查 180 組(寫入後以三種方式結束並逐列核對、關檔失敗、讀取 opt 期間再呼叫 `clear()`、清理中呼叫 `clear()`)無不符,同一程式於改前之 `src` 可測出;下游 w-web-api、w-web-perm、w-web-sso 之 log 相關測試 115 案以本工作樹跑皆過。未做:POSIX 實跑、另一種配置之全套、外審(任務書未要求)。
 - 其前:2026-12-28 09:14(晚於 1.0.110 之工作樹;Node 26,wsemi 1.9.129):`npm test` 153 過、0 紅.`clear()` 之後之 log 不寫出、宿主存活(R8 規則四);新增 3 案於 1.0.110 之 src 上皆紅.
 - 其前:2026-12-26(晚於 1.0.108 之工作樹;Node 26,以載入掛鉤指向 wsemi 1.9.128 之編譯複本,未安裝):13 檔逐檔共 151 過、0 紅、0 略過;`unit-fdLog` 12 案(`UNKNOWN`、`EOF`、`ENXIO` 改為附碼,增 `E_MY_NAME` 不附;新增 R8 規則六 1 案),〈已存在之檔案〉案於改前 `src` 為紅、改後綠.`msgCreateFail` 以「代碼為 `ENOTDIR` 且路徑本身存在」判為 `(exists and is not a folder)`,須與 wsemi 1.9.128 同一次升級(較舊之 wsemi 對此情形不給代碼).
 - 其前:2026-12-15(Node 24.22.1、wsemi 1.9.114;`isFolder`、`snapIgnoreEvents`、`resolveFormatter` 改用 wsemi `fsIsFolder`〔`followLink`〕、`chkValues`、`fsExists`):全套 150 案 `--parallel` 150 過、0 紅、0 略過;eslint 0 error
@@ -40,9 +42,9 @@
 
 ## 已知缺口與待辦
 
-- 已知限制 K1~K16 見規則帳本 §四(K1~K14 文件化、不修;K11~K14 屬 R23;K15、K16 已處理,殘留限制列於該二列)。K14 已解決(2026-12-07 sl916b,主控裁定改):log 方法之第 2 引數或 `msg` 值為 `Error` 物件時,寫出與統計之 `msg` 皆為其 `message` 字串(`message` 非字串或讀取拋錯為 `''`);殘留:跨 realm 之 `Error`(非 `instanceof Error`)維持寫出 `{}`、統計 `''`。
+- 已知限制 K1~K17 見規則帳本 §四(K1~K14 文件化、不修;K11~K14 屬 R23;K15、K16 已處理,殘留限制列於該二列)。K14 已解決(2026-12-07 sl916b,主控裁定改):log 方法之第 2 引數或 `msg` 值為 `Error` 物件時,寫出與統計之 `msg` 皆為其 `message` 字串(`message` 非字串或讀取拋錯為 `''`);殘留:跨 realm 之 `Error`(非 `instanceof Error`)維持寫出 `{}`、統計 `''`。
 - READY 前同步寫入數 MB 後 clear,於機器過載時遺失資料(2026-12-08 sl1015 負載實測 389～1328／14000 筆):相依 thread-stream 之 `end()` 等 worker 至多 10 秒即 destroy(stderr `end() took too long (10s)`),w-syslog 之收尾路徑正常;屬相依之上限,文件化、不修(R9 測試於此情形 pending).不呼叫 clear 而自然退出者受同一上限,印 R25 之固定訊息(R10 測試於此情形 pending).
-- R23 之 dead(transport 致命出錯)後仍計數,以「統計先於 `ev.emit` 與 dead 判斷」之順序案間接證明,未能以真實 transport 致命出錯直接重現。
+- R23 之 dead(transport 致命出錯)後仍計數,以「統計先於 `emitEv` 與 dead 判斷」之順序案間接證明,未能以真實 transport 致命出錯直接重現。
 - 2026-12-02 sl795 之兩項待裁示已由主控裁定(sl795b):①`fdLog` 不可建立之訊息改為固定詞彙加系統錯誤碼、不帶路徑(已改,R24 規則五);②`interval` 維持一般鍵(K3,無效改用 `'day'`、debug 警告;分檔粒度只影響檔案切分、不改變紀錄內容)。
 - 無未完成之規則,無待裁示。
 - 測試缺口:R25、K16 之 POSIX 分支(占用之資料夾於開檔即失敗)本機(Windows)未實跑,首次由 CI(ubuntu)驗。

@@ -50,7 +50,7 @@ log.info({ event: 'runner', msg: 'start' })
 log.warn({ event: 'monitor-memory', msg: 'usage-high', ratio: 85.4 })
 log.error({ event: 'crash', msg: 'db connection', code: 500 })
 
-await log.clear() //顯式關閉, flush殘餘log並終止transport worker, 之後呼叫log方法者不寫出
+await log.clear() //顯式關閉, flush殘餘log並終止transport worker, 之後呼叫log方法者不寫出(已啟用等級之首次呼叫於stderr告知)
 
 let vpfs = w.fsTreeFolder('./_logs', { levelLimit: 1 }) //log檔皆直接位於fdLog下, 只列第1層
 // console.log('vpfs', vpfs)
@@ -94,7 +94,7 @@ fs.rmSync(fdLog, { recursive: true, force: true })
 - ES module: `import WSyslog from 'w-syslog'` or `import WSyslog from 'w-syslog/src/WSyslog.mjs'`.
 - CommonJS: `const WSyslog = require('w-syslog')` (`main` is `dist/w-syslog.umd.js`).
 - Call `await log.clear()` before the process exits to write the remaining logs. Without `clear()`, pino's exit hook writes them on a normal exit or `process.exit()`, but each of its two steps (`flushSync()` and `end()`) waits for the log worker for at most about 10 seconds, and it does not run when the process is killed by a signal or terminated forcibly, so long-running services should `await log.clear()` in their `SIGINT`/`SIGTERM` handlers. Neither way guarantees that every record was written, see Incomplete writes.
-- A log method called after `clear()` was called writes nothing and does not stop the process. The first such call of an instance writes one line to stderr (`w-syslog: a log method was called after clear(), the log was not written`) and emits one `writeError` with the same text; later calls are silent. The counters of `getStats()` still count them.
+- A log method called after `clear()` was called writes nothing and does not stop the process. The first such call of an instance whose level is enabled (`info` and above; `debug` and `trace` are never written, so they are not reported) writes one line to stderr (`w-syslog: a log method was called after clear(), the log was not written`) and emits one `writeError` with the same text; later calls are silent. The counters of `getStats()` still count them.
 - Every logger instance should be cleared; an instance discarded without `clear()` keeps its worker.
 
 ## Options
@@ -107,9 +107,9 @@ fs.rmSync(fdLog, { recursive: true, force: true })
 | `numKeep` | Number of newest log files the automatic cleanup keeps. Default 365 for `'day'`, 365 * 24 for `'hr'`. | Throws (it decides when files are deleted): not a positive integer. A decimal integer string such as `'30'` is converted. `0`, negative numbers, decimals, `Infinity`, `'0x10'`, integers beyond the safe range are invalid. |
 | `interval` | `'day'` or `'hr'`. Default `'day'`. | Treated as not given: `'day'` is used. |
 | `statsKeep`, `statsIgnoreEvents` | See Run statistics. | Treated as not given: the defaults are used. |
-| `debug`, `funLog` | With `debug: true`, a warning (through `funLog`, else `console.warn`) is written when `interval`, `statsKeep` or `statsIgnoreEvents` is invalid and the default is used. A warning never contains the given value. | |
+| `debug`, `funLog` | With `debug: true`, a warning (through `funLog`, else `console.warn`) is written when `interval`, `statsKeep` or `statsIgnoreEvents` is invalid and the default is used. A warning never contains the given value. Each key is warned about only once per process, counted over all loggers and all `funLog` functions, so a second logger with the same invalid key gives no warning. | |
 
-`log.clear(opt)` reads `opt.timeLimit` the same way: an integer from 1 to 2147483647 (milliseconds; a decimal integer string is converted). Anything else (0, a negative number, a decimal, a larger number, `Infinity`, `'0x10'`, a non-number), an `opt` that is not a plain object, or a key whose reading throws counts as not given, and the default 60000 is used; `opt.debug` and `opt.funLog` work as above.
+`log.clear(opt)` reads `opt.timeLimit` the same way: an integer from 1 to 2147483647 (milliseconds; a decimal integer string is converted). Anything else (0, a negative number, a decimal, a larger number, `Infinity`, `'0x10'`, a non-number), an `opt` that is not a plain object, or a key whose reading throws counts as not given, and the default 60000 is used; `opt.debug` and `opt.funLog` work as above, including the one warning per process.
 
 Because `fdLog`, `timeZone` and `numKeep` are read strictly, an `opt` that is not a plain object (an array, a string, a class instance, a `Map`, a revoked proxy, ...) makes `WSyslog()` throw. These checks run before anything is created, started or deleted, in the order `fdLog`, `timeZone`, `numKeep`, and before any warning.
 
@@ -122,6 +122,8 @@ log.on('writeError', (err) => {
     //write failure or transport error, err is an Error object
 })
 ```
+- An event listener that throws, or that returns a promise which is rejected (an `async` listener), does not affect the other listeners of the event, the log method or the process. The first such failure of a logger writes one line to stderr, `w-syslog: an event listener threw or rejected, later ones of this logger are not reported (<error type and system error code>)`; it does not contain the error message. Handle errors inside the listener if you need them.
+- The `code`, `syscall` and `path` of a `writeError` that reports a failed log file are strings, or `null` when there is none.
 - If `clear()` times out (`opt.timeLimit`, default 60000 ms, see Options), the worker is terminated, logs not yet written may be lost, and a notice is written to stderr.
 
 ### Incomplete writes
@@ -139,7 +141,7 @@ A resolved `clear()` is not a guarantee that every record reached the log file. 
 w-syslog: process is exiting before all logs were confirmed written, some logs may be lost; await log.clear() before the process ends
 ```
 
-- It is printed when thread-stream gives up waiting for the log worker, when a log method is called after the exit hook has already closed the transport (this can happen in a `process.on('exit')` handler added after the logger was created, depending on whether the log worker was ready), or when a log method is called on a logger that was created inside an `'exit'` handler (such a logger gets no exit hook).
+- It is printed when thread-stream gives up waiting for the log worker, when a log method of an enabled level (`info` and above) is called after the exit hook has already closed the transport (this can happen in a `process.on('exit')` handler added after the logger was created, depending on whether the log worker was ready), or when such a method is called on a logger that was created inside an `'exit'` handler (such a logger gets no exit hook).
 - "Not confirmed" does not prove that records are missing. The line contains no log content and w-syslog does not change the exit code.
 - Nothing can be printed when the process is killed by a signal or terminated forcibly.
 - Nothing is printed either when an `'exit'` listener added before the logger calls `process.exit()`: the exit hooks after it, including the one that writes the remaining logs, never run.
@@ -170,8 +172,8 @@ if (st.errorCount > 0) {
 - `count` counts calls of the level methods, including `debug` and `trace` (which pino filters out at its default level, so they are never written) and calls made after the transport died.
 - `errorCount` is the number of `fatal` and `error` calls whose `event` is not in `opt.statsIgnoreEvents`. Ignored events still appear in `count` and `errorByEvent`, but never in `errorCount` or `recent`, so a flood of retryable failures can not push the real error out of `recent`. An ignored name is compared with the whole `event` string.
 - `errorByEvent` is keyed by the `event` field of the logged object (an empty string when there is none). At most 100 distinct events are kept, the rest are added up under `'(other)'`.
-- `recent` keeps the last `opt.statsKeep` (integer 0 to 1000, default 3) `fatal`/`error` records as `{ level, event, msg, time }`. `msg` is the string pino writes as `msg` (the second argument if given, else the `msg` field, else the message of the `err` field; an `Error` as first argument gives its message; an `Error` given as the second argument or as the `msg` field is written as its message string too, and as `''` when that message is not a string), converted to a string; the printf-style interpolation of pino (`%s`) is not applied. `event` and `msg` are passed through wsemi `maskDiagText` (credentials such as URL user info, `password=`, `token:` and Bearer values only) and then cut to 100 and 200 characters, with `...` at the cut. The log files themselves are not masked.
-- `opt.statsKeep` and `opt.statsIgnoreEvents`: a value that is not as expected (for example a negative number, or an array containing a non-string) is treated as not given and the default is used; a bad element makes the whole `statsIgnoreEvents` count as not given, so no failure is hidden. Pass `debug: true` (and optionally `funLog`) to get a warning that never contains the given value.
+- `recent` keeps the last `opt.statsKeep` (integer 0 to 1000, default 3) `fatal`/`error` records as `{ level, event, msg, time }`. `msg` is the string pino writes as `msg` (the second argument if given, else the `msg` field, else the message of the `err` field; an `Error` as first argument gives its message; an `Error` given as the second argument or as the `msg` field is written as its message string too, and as `''` when that message is not a string), converted to a string. A `Date`, a boxed value such as `new String('x')`, or an object with a `toJSON` method counts as the value written for it, for `msg` and for `event`; `toJSON` is called once per record, before the event listeners. `msg` is `''` when an object, an array or `null` is written (`null` is also written for `NaN` and `Infinity`), and `event` is `''` when something other than a string is written. Two cases are not followed: pino's own joining of further arguments (`%s`, or arguments after an object in the second place), and an object that pino can not serialize because something nested in it throws (pino writes a fixed text for it, `msg` stays `''`). `event` and `msg` are passed through wsemi `maskDiagText` (credentials such as URL user info, `password=`, `token:` and Bearer values only) and then cut to 100 and 200 characters, with `...` at the cut. The log files themselves are not masked.
+- `opt.statsKeep` and `opt.statsIgnoreEvents`: a value that is not as expected (for example a negative number, or an array containing a non-string) is treated as not given and the default is used; a bad element makes the whole `statsIgnoreEvents` count as not given, so no failure is hidden. Pass `debug: true` (and optionally `funLog`) to get a warning that never contains the given value (once per key and process, see Options).
 - These two keys, `debug` and `funLog` follow the reading rules in Options (plain object only, own properties only, each key once). A key whose reading throws (a throwing getter) is treated as not given too, and with `debug: true` it is warned like an unexpected value.
 - `getStats()` returns a new object on every call, so it can be modified or serialized (for example into a state file) without affecting the logger. The object passed to a log method is read once more by the statistics (`event`, `msg`, `err.message`), so an accessor property is read one extra time.
 
@@ -187,6 +189,12 @@ if (st.errorCount > 0) {
 - If `fdLog` is a symlink or junction, `cleanLogs` follows it and deletes old files according to `numKeep`.
 
 ## Breaking changes
+After 1.0.112 / 晚於 1.0.112:
+- When a listener of a log event, of `'delete'` or of `writeError` throws, the listeners added after it are now still called. Before: they were skipped. When a listener returns a promise that is rejected (an `async` listener), the rejection is now caught. Before: it became an unhandled rejection, which ends the process by default. The first failure of each logger writes one new line to stderr (see Errors). What to do: nothing, unless your code relied on one listener stopping the others or on the `unhandledRejection` event; handle the error inside the listener instead.
+- `getStats()` now holds the text that is written to the log file when `msg` or `event` is a `Date`, a boxed value (`new String('x')`) or an object with a `toJSON` method; before, it was `''`. An `event` of this kind is therefore also compared with `opt.statsIgnoreEvents` and counted under its text in `errorByEvent`. A `msg` of `NaN` or `Infinity`, which pino writes as `null`, now gives `''` instead of `'NaN'` or `'Infinity'`. In `fatal` and `error` records the `toJSON` of `msg` and `event` is now called before the event listeners, and only once also when it throws or returns a BigInt. The log files are unchanged, except for the next item. What to do: nothing, unless your code matched the old values.
+- A `msg` that has no JSON form (a symbol, or an object whose `toJSON` returns `undefined`, a function or a symbol) is now written as `"msg":""`, on every level. Before: when it was the second argument of a log method, the whole record was missing from the log file. What to do: nothing.
+- The `code`, `syscall` and `path` of a `writeError` that reports a failed log file are now also `null` when they are missing or not strings in a report from an older `formatter.mjs`, or when the details can not be read at the end of the process. Before: `undefined` or the raw value. What to do: compare with `null`, or test for a string.
+
 After 1.0.111 / 晚於 1.0.111:
 - A failure that is only known when a log file is closed (the current file, or the previous one after a switch to a new day or hour) is now reported with a `writeError` and a stderr line also when `clear()` or the end of the process follows. Before: it was silent. What to do: nothing; code that counts `writeError` events may see one more.
 - Calling `clear()` in a `'delete'` listener during an automatic cleanup now stops that cleanup at once: the remaining old files are kept and no more `'delete'` events are fired. Before: that cleanup went on to the end. A cleanup started with `log.cleanLogs()` still runs to the end. What to do: call `log.cleanLogs()` when the remaining files should be deleted anyway.

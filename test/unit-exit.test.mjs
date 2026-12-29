@@ -118,6 +118,9 @@ else if (scenario === 'worker-stderr') {
 else if (scenario === 'old-formatter') {
     //舊版formatter之回報不帶text(其worker已自行寫stderr)
     transport.emit('wsyslogFormatterError', { message: 'EOLD: report of an older formatter', code: 'EOLD', syscall: 'write', path: null })
+    //欄位非字串或缺漏者(舊版formatter未正規化)
+    transport.emit('wsyslogFormatterError', { message: 'ERAW', code: 123, syscall: {}, path: 'p' })
+    transport.emit('wsyslogFormatterError', { message: 'ENONE' })
     write()
 }
 else if (scenario === 'twice') {
@@ -735,7 +738,7 @@ describe('WSyslog exit', function() {
     it('K16(R8): 結束時共享記憶體始終為改寫中者, 重讀5次(共至多100毫秒)後放棄, 仍通報一次(無詳情)', async function() {
         let r = await run(mkFd('k16-sab-read-stuck'), 'sab-read-stuck')
         assert.strict.equal(r.code, 0, r.stderr)
-        assert.strict.deepEqual(werrs(r.stdout).map((e) => e.message), ['w-syslog formatter error'], `${r.stdout} ${r.stderr}`)
+        assert.strict.deepEqual(werrs(r.stdout).map((e) => [e.message, e.code, e.syscall, e.path]), [['w-syslog formatter error', null, null, null]], `${r.stdout} ${r.stderr}`)
         assert.strict.equal(count(r.stderr, 'w-syslog formatter error: w-syslog formatter error\n'), 1, r.stderr)
         assert.strict.equal(count(r.stderr, 'earlier formatter errors not shown'), 0, r.stderr)
         //規則帳本R25規則四: 至多讀5次, 每次於位元組數(索引1)為0(改寫中)時至多等20毫秒
@@ -834,11 +837,15 @@ describe('WSyslog exit', function() {
         assert.ok(r.stderr.includes('code: \'EISDIR\''), `須帶錯誤之欄位: ${r.stderr}`)
     })
 
-    it('K16(R6): 舊版formatter之回報(不帶text, stderr由其worker自行寫出)照發writeError, 主緒不另寫stderr', async function() {
+    it('K16(R6): 舊版formatter之回報(不帶text, stderr由其worker自行寫出)照發writeError, 其code、syscall、path非字串或缺漏者為null, 主緒不另寫stderr', async function() {
         let fd = mkFd('k16-old-formatter')
         let r = await run(fd, 'old-formatter')
         assert.strict.equal(r.code, 0, r.stderr)
-        assert.strict.deepEqual(werrs(r.stdout).map((e) => e.code), ['EOLD'], r.stdout)
+        assert.strict.deepEqual(werrs(r.stdout).map((e) => [e.message, e.code, e.syscall, e.path]), [
+            ['EOLD: report of an older formatter', 'EOLD', 'write', null],
+            ['ERAW', null, null, 'p'],
+            ['ENONE', null, null, null],
+        ], r.stdout)
         assert.strict.equal(r.stderr, '', r.stderr)
         assert.strict.equal(countX(fd), 1, r.stderr)
     })

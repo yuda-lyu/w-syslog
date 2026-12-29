@@ -163,6 +163,13 @@
 - **對拍出現單一差異時,量兩版各自之輸出分佈**:stderr 之兩種格式(收到回報時由主緒印、結束時補發)在改前即隨時序二擇一,單次相異不代表行為改變;同一案各跑 40 次即可分辨。
 - **測「資料夾不存在」要在建立實例之後才刪**:`WSyslog()` 會建立資料夾,測前刪除等於沒測到(既有案因此從未走到該分支)。
 
+## 二之十六、sy1839(2026-12-29)之教訓:統計取寫出之值、監聽者隔離、R9 之殘餘時間依賴
+
+- **「統計與 log 檔一致」要取同一次序列化之值**:另呼叫一次 `toJSON` 雖能得到文字,但有副作用或計數者兩次結果不同。做法是統計先取值,再經 pino 之 `serializers` 把已取得之值交回寫出。交回時以只回傳該值之 `toJSON` 包一層,`JSON.stringify` 之其餘規則(如回傳 `Date` 時不再呼叫其 `toJSON`,寫出 `{}`)才會與原來相同。
+- **改用 wsemi `evEmit` 須給 `funError`**:未給時改發 `'error'` 事件,而本庫之 `'error'` 是 `log.error()` 之等級事件,一個監聽者拋錯就會多出一筆假的錯誤紀錄。
+- **「完成路徑」仍可能含時間**:R9 於 sl1015 由牆鐘改為「不得經逾時分支」,但逾時分支本身由計時器觸發;`clear()` 內之 `end()` 是同步呼叫,久於 `timeLimit` 時計時器先到期。真正與速度無關的是因果次序:`end()` 是否在 `clear()` 返回前已呼叫、`'close'` 後是否隨即完成。
+- **量寫檔效能三個陷阱**:①就緒前同步寫入數 MB 會撞上相依之 10 秒等待;②worker 為 unref,主緒等待時須另有計時器撐住;③`transport.flush(cb)` 回呼時 worker 仍有積壓,隨即 `clear()` 會因 `end()` 至多等 10 秒而掉資料,故停表條件為檔案列數已滿,並核對筆數。`process.threadCpuUsage()` 於本機 Windows 之刻度約 15.6 毫秒,每次量測須遠大於此。
+
 ## 三、探測與工具
 
 - 可重用之探測工具(皆在 `./tmp/probe/`,審計後保留供實作驗收;路徑以 `tmp/pkg/<變體>/` 為套件來源):`build.mjs`(rollupFile 建任意 src)、`matrix.mjs`(使用方式 × 變體)、`matrix2.mjs`(使用方式 12 × 結束方式 3 × cwd/fdLog 3)、`exitpaths.mjs`(結束路徑 × 筆數)、`parity.mjs`(src/bundle/dist 功能對照)、`bad-fdlog.mjs`、`folder-gone*.mjs`;驗證腳本在 `./tmp/validate/`(`check-entities.mjs`、`hist-dist-all.mjs`、`rerun-claims.sh`)。

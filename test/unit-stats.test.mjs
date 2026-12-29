@@ -464,6 +464,170 @@ describe('WSyslog 本輪統計(getStats、resetStats)', function() {
         }
     })
 
+    //written, 物件與非有限數值之預期[名稱, 產生值(計次函數cnt包住其toJSON), log檔寫出之值(undefined為無法以JSON表示者: event不寫出該鍵, msg寫出'')]; 寫出之值依JSON.stringify之規則, 不取自被測物
+    let TEXT_UNSER = '[unable to serialize, circular reference is too complex to analyze]' //pino對無法序列化者所寫
+    let loop = () => {
+        let o = { [Symbol.toStringTag]: 'String' }
+        o.self = o
+        return o
+    }
+    let self = (cnt) => {
+        let o = { c: 3 }
+        o.toJSON = cnt(() => o)
+        return o
+    }
+    /* eslint-disable no-new-wrappers */
+    let written = [
+        ['Date', () => new Date(0), '1970-01-01T00:00:00.000Z'],
+        ['無效Date', () => new Date(NaN), null],
+        ['URL', () => new URL('http://example.com/a'), 'http://example.com/a'],
+        ['new String', () => new String('bx'), 'bx'],
+        ['new Number', () => new Number(5), 5],
+        ['new Number(NaN)', () => new Number(NaN), null],
+        ['new Boolean(false)', () => new Boolean(false), false],
+        ['NaN', () => NaN, null],
+        ['-Infinity', () => -Infinity, null],
+        ['偽造標籤之物件', () => ({ [Symbol.toStringTag]: 'String', a: 1 }), { a: 1 }],
+        ['偽造標籤而循環參照之物件', loop, { self: '[Circular]' }],
+        ['陣列', () => [1], [1]],
+        ['toJSON回字串', (cnt) => ({ toJSON: cnt(() => 'tj') }), 'tj'],
+        ['toJSON回數字', (cnt) => ({ toJSON: cnt(() => 7) }), 7],
+        ['toJSON回bigint', (cnt) => ({ toJSON: cnt(() => 9n) }), 9],
+        ['toJSON回NaN', (cnt) => ({ toJSON: cnt(() => NaN) }), null],
+        ['toJSON回物件', (cnt) => ({ toJSON: cnt(() => ({ b: 2 })) }), { b: 2 }],
+        ['toJSON回自身', self, { c: 3 }],
+        ['toJSON依所收之鍵', (cnt) => ({ toJSON: cnt((k) => `arg ${JSON.stringify(k)}`) }), 'arg ""'], //pino以值本身為最外層序列化, 鍵為''
+        ['toJSON回Date', (cnt) => ({ toJSON: cnt(() => new Date(0)) }), {}], //JSON.stringify不再呼叫回傳值之toJSON
+        ['toJSON回包裝字串', (cnt) => ({ toJSON: cnt(() => new String('nb')) }), 'nb'],
+        ['Symbol', () => Symbol('s'), undefined],
+        ['toJSON回undefined', (cnt) => ({ toJSON: cnt(() => undefined) }), undefined],
+        ['toJSON回Symbol', (cnt) => ({ toJSON: cnt(() => Symbol('s')) }), undefined],
+        ['toJSON拋錯', (cnt) => ({ toJSON: cnt(() => boom('tj')) }), TEXT_UNSER],
+    ]
+    /* eslint-enable no-new-wrappers */
+
+    it('R23規則三: msg與event為Date、包裝物件、帶toJSON之物件、NaN等時, 統計取用之文字與log檔寫出者相同, 使用端之toJSON每筆只呼叫一次, 監聽者所見亦同', async function() {
+        let { log, fdLog } = mk('written', { statsKeep: 1000 })
+        let heard = []
+        log.on('error', () => heard.push(log.getStats().recent.at(-1).msg))
+        let places = {
+            'obj.msg': (v) => [{ event: 'w', msg: v }],
+            '第2引數': (v) => [{ event: 'w' }, v],
+            '(null, v)': (v) => [null, v],
+            'err.message': (v) => [{ event: 'w', err: { message: v } }],
+            'obj.event': (v) => [{ event: v, msg: 'mm' }],
+        }
+        let cases = []
+        for (let [name, gen, inFile] of written) {
+            for (let [place, toArgs] of Object.entries(places)) {
+                let c = { name: `${name} ${place}`, place, inFile: (inFile === undefined && place !== 'obj.event') ? '' : inFile, n: 0, bTj: false }
+                let cnt = (fn) => {
+                    c.bTj = true
+                    return function(k) {
+                        c.n++
+                        return fn.call(this, k)
+                    }
+                }
+                log.error(...toArgs(gen(cnt)))
+                cases.push(c)
+            }
+        }
+        let rs = log.getStats().recent
+        assert.strict.equal(rs.length, cases.length)
+        await log.clear()
+        let { rows, bad } = kit.readLog(fdLog)
+        assert.strict.equal(bad, 0)
+        assert.strict.equal(rows.length, cases.length)
+        let text = (v) => (typeof v === 'string' ? v : ((typeof v === 'number' || typeof v === 'boolean') ? String(v) : ''))
+        cases.forEach((c, i) => {
+            let bEvent = c.place === 'obj.event'
+            assert.strict.deepEqual(bEvent ? rows[i].event : rows[i].msg, c.inFile, `${c.name}: log檔寫出之值`)
+            assert.strict.equal(rs[i].msg, bEvent ? 'mm' : text(c.inFile), `${c.name}: 統計之msg`)
+            assert.strict.equal(rs[i].event, bEvent ? (typeof c.inFile === 'string' ? c.inFile : '') : (c.place === '(null, v)' ? '' : 'w'), `${c.name}: 統計之event`)
+            assert.strict.equal(heard[i], rs[i].msg, `${c.name}: 監聽者內讀得之統計`)
+            if (c.bTj && c.place !== 'err.message') {
+                assert.strict.equal(c.n, 1, `${c.name}: toJSON之呼叫次數`)
+            }
+        })
+    })
+
+    it('R23規則三之4: 各等級之msg無法以JSON表示(Symbol, 或toJSON回傳undefined、函數、Symbol)者寫出\'\', 該筆日誌不遺失', async function() {
+        let { log, fdLog } = mk('written-vanish', { statsKeep: 10 })
+        let gens = [() => Symbol('s'), () => ({ toJSON: () => undefined }), () => ({ toJSON: () => () => 1 }), () => ({ toJSON: () => Symbol('s') })]
+        let n = 0
+        for (let level of ['fatal', 'error', 'warn', 'info']) {
+            for (let gen of gens) {
+                log[level]({ n: n++ }, gen())
+                log[level]({ n: n++, msg: gen() })
+            }
+        }
+        log.info({ n: 'date' }, new Date(0))
+        log.info({ n: 'key' }, { toJSON: (k) => `arg ${JSON.stringify(k)}` }) //toJSON仍收到pino序列化時之鍵
+        await log.clear()
+        let { rows, bad } = kit.readLog(fdLog)
+        assert.strict.equal(bad, 0)
+        assert.strict.deepEqual(rows.map((r) => [r.n, r.msg]), [...Array.from({ length: n }, (_, i) => [i, '']), ['date', '1970-01-01T00:00:00.000Z'], ['key', 'arg ""']])
+    })
+
+    it('R23規則三: 同一物件兼為event與msg者其toJSON只呼叫一次; 值為Error者msg取message而不經其toJSON, event依其toJSON; 寫出為字串之event依statsIgnoreEvents比對', async function() {
+        let { log, fdLog } = mk('written-share', { statsKeep: 10, statsIgnoreEvents: ['ig'] })
+        let n = 0
+        let v = { toJSON: () => `v${++n}` }
+        log.error({ event: v, msg: v })
+        assert.strict.equal(n, 1)
+        let mkErr = () => Object.assign(new Error('E-msg'), { toJSON: () => 'E-json' })
+        log.error({ event: mkErr(), msg: mkErr() })
+        // eslint-disable-next-line no-new-wrappers
+        log.error({ event: new String('ig'), msg: 'x' })
+        let st = log.getStats()
+        assert.strict.deepEqual(st.recent.map((r) => [r.event, r.msg]), [['v1', 'v1'], ['E-json', 'E-msg']])
+        assert.strict.equal(st.errorCount, 2)
+        assert.strict.deepEqual(st.errorByEvent, { 'v1': 1, 'E-json': 1, 'ig': 1 })
+        await log.clear()
+        assert.strict.deepEqual(kit.readLog(fdLog).rows.map((r) => [r.event, r.msg]), [['v1', 'v1'], ['E-json', 'E-msg'], ['ig', 'x']])
+    })
+
+    it('R23規則三: 第2引數為物件而其後另有引數者由pino併為一個字串, 統計之msg為\'\'且不另呼叫其toJSON; fatal與error以外之等級由pino照常取值', async function() {
+        let { log, fdLog } = mk('written-args', { statsKeep: 10 })
+        let n = 0
+        let v = { toJSON: () => `v${++n}` }
+        log.error({ event: 'a' }, v, 'tail')
+        assert.strict.equal(n, 1)
+        log.error({ event: 'a' }, null, 'tail')
+        log.error({ event: 'a' }, 'text', 'tail') //第2引數為字串者照取
+        log.info({ event: 'b', msg: v })
+        assert.strict.equal(n, 2)
+        log.error({ event: 'a' }, new Error('E-tail'), 'tail') //第2引數為Error者統計照取其message
+        assert.strict.deepEqual(log.getStats().recent.map((r) => r.msg), ['', '', 'text', 'E-tail'])
+        await log.clear()
+        let msgs = kit.readLog(fdLog).rows.map((r) => r.msg)
+        assert.ok(typeof msgs[0] === 'string' && msgs[0].startsWith('"v1"'), `併為一個字串: ${JSON.stringify(msgs[0])}`) //其後引數之併法屬pino, 不釘住
+        assert.strict.deepEqual(msgs.slice(1, 4), [null, 'text', 'v2'])
+    })
+
+    it('R23規則三: 寫入期間使用端之碼再呼叫log方法, 或pino寫入時拋錯者, 不影響本筆與其後各筆所寫出之值', async function() {
+        let { log, fdLog } = mk('written-nest', { statsKeep: 10 })
+        let gen = (tag) => {
+            let n = 0
+            return { toJSON: () => `${tag}${++n}` }
+        }
+        //鍵a先於msg序列化, 其toJSON內再記一筆; 外層msg須仍為已取得之值
+        let outer = gen('out')
+        let relog = () => {
+            log.error({ event: 'in', msg: gen('in') })
+            return 1
+        }
+        log.error({ a: { toJSON: relog }, event: 'out', msg: outer })
+        //pino拋錯(第1引數為已撤銷之Proxy)後, 同一物件於其後之紀錄須重新取值
+        let r = Proxy.revocable({}, {})
+        r.revoke()
+        let again = gen('again')
+        assert.throws(() => log.error(r.proxy, again))
+        log.info({ event: 'next', msg: again })
+        await log.clear()
+        assert.strict.deepEqual(kit.readLog(fdLog).rows.map((x) => [x.event, x.msg]), [['in', 'in1'], ['out', 'out1'], ['next', 'again2']])
+    })
+
     it('R23規則三: 值為Error物件之第2引數或msg, log檔寫出之msg與統計之msg一致皆為其message字串(message非字串或讀取拋錯為\'\'), 不寫出{}(帳本K14)', async function() {
         //pino對Error值之msg原寫出{}(JSON.stringify(Error)), 內容遺失; 由msg序列化器改為message字串(同toText之Error分支: 字串message原樣、非字串message為'')
         let { log, fdLog } = mk('err-valued', { statsKeep: 20 })

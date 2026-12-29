@@ -496,6 +496,19 @@ describe('WSyslog opt(R24)', function() {
         assert.strict.equal(reads.interval, 1, 'interval只取一次')
     })
 
+    it('R24規則二: 無效選項之警告每個行程同一鍵只輸出一次, 跨實例、跨funLog合計; 不同鍵與clear之timeLimit各計', async function() {
+        let got = [[], [], []]
+        let mkOpt = (i, o) => ({ fdLog: path.join(fdRoot, `once-${i}`), timeZone: 'UTC', debug: true, funLog: (msg, info) => got[i].push(info.key), ...o })
+        let log0 = tryCreate(mkOpt(0, { interval: 'bad' })).log
+        let log1 = tryCreate(mkOpt(1, { interval: 'bad', statsKeep: -1 })).log
+        assert.strict.deepEqual(got, [['interval'], ['statsKeep'], []])
+        let cs = []
+        for (let log of [log0, log1]) {
+            await log.clear({ timeLimit: 'bad', debug: true, funLog: (msg, info) => cs.push(info.key) })
+        }
+        assert.strict.deepEqual(cs, ['timeLimit'])
+    })
+
     it('R24(V4丙): 繼承之鍵(Object.prototype上之fdLog、interval、numKeep、timeZone、statsKeep、statsIgnoreEvents、debug、funLog)一律不讀而視為未給', async function() {
         let r = await runChild('pollute.mjs', [], 'c-pollute')
         assert.strict.equal(r.a.polluted, false, '繼承之fdLog不讀')

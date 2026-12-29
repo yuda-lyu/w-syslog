@@ -15,6 +15,8 @@
 - 修訂:2026-12-09 sk1209(第 1029 項,承 K15、K16):新增 R25(行程結束時之可觀察性:固定之 stderr 訊息、寫檔失敗之同步補發);R8 新增規則五(寫入與結束回呼之失敗亦回報、每一內層串流只回報一次);R11 補確定性之觸發案;K15、K16 改為已處理(殘留限制見 §四);`src/WSyslog.mjs`、`src/formatter.mjs` 位移,§三行號逐列重核。同日外審後:R25 增規則五～七(stderr 單一出口、補發排在寫出之後、監聽器上限門檻),規則四改為逐次通報(最近 8 次),建立於 `'exit'` 內之實例納入規則二。
 - 修訂:2026-12-09 sk1209b(第 1046 項):跟隨 wsemi 1.9.111 之 `fsReadJson` 去 BOM——R4 之「BOM 開頭」自判否之列移出、改為依去 BOM 後之內容判定,測試補 2 案;只改測試與文字(含 `test/unit-basic.test.mjs` 之 `clear()` 註解改為與實際保證相符),`src/` 未動。
 - 修訂:2026-12-28 sl1726(外審 12 條發現之修正輪):R8 規則五(收尾等全部內層串流 `'close'`)、R9 規則二(`clear()` 先建立 Promise 再讀 opt)、R20 規則二(進行中之自動清理亦停)、R24 規則二(`opt.debug`、`opt.funLog` 最後讀)、R25 規則四(共享記憶體之寫入端與讀取端)修訂,R23 規則三載明 `Error` 為第 1 引數者之取法;新增 `test/unit-formatterFail.test.mjs`;`src/WSyslog.mjs`、`src/formatter.mjs` 位移,§三行號逐列重核。
+- 修訂:2026-12-29 sy1839(外審發現之修正輪,併第 1789、971 項):R19 新增規則二(派發一律經 `emitEv`,監聽者互相隔離)、R23 規則三補物件值取其寫出之值、R8 規則三補主緒端之欄位正規化、R24 補警告每行程每鍵一次、R9 之測試判準改為兩個可觀察之條件;新增 K17,K11、K12、K16 補述;新增 `test/unit-listener.test.mjs`;`src/WSyslog.mjs` 位移,§三行號逐列重核。
+- 修訂:2026-12-29 主控驗收 sy1839:R23 規則三之4(`msg` 無法以 JSON 表示者寫出 `''`);`src/WSyslog.mjs` 之 `serializeMsg` 增 13 列,本檔所載其後之行號一律 +13(未逐列改寫).
 - 盤點指令一律用 `git grep`(本機無 `rg` 執行檔);站點狀態:**已套 / 未套 / 刻意不套**(附理由)。
 - 類別:**本套件在每一種使用方式下都能載入並正確寫出 log**(ESM 匯入 src、CJS `require` main、ESM 以套件名匯入、被下游以 w-package-tools rollupFile 打包),含 transport 目標檔解析、log 資料夾、`clear()`、行程結束之寫出、失敗時之表現。
 
@@ -49,35 +51,35 @@
 
 本節各條已分冊,所在之檔見〈分冊索引〉.
 
-## 三、站點狀態(2026-10-14 run02 實作後,以 §二之盤點指令實跑;行號於 2026-12-28 sl1726 改動後逐列對照原始碼重核,此前各次重核見 §二各規則之修訂紀錄)
+## 三、站點狀態(2026-10-14 run02 實作後,以 §二之盤點指令實跑;行號於 2026-12-29 sy1839 改動後逐列對照原始碼重核,此前各次重核見 §二各規則之修訂紀錄)
 
 | 規則 | 站點 | 狀態 |
 |---|---|---|
-| R1 | `src/*.mjs` 頂層 | 已套:盤點 0 筆(修前 `src/WSyslog.mjs:15`、:16) |
+| R1 | `src/*.mjs` 頂層 | 已套:盤點 0 筆(修前 `src/WSyslog.mjs:16`、:17) |
 | R2 | `src/*.mjs` | 已套:盤點 0 筆(修前即 0 筆) |
-| R3 | `src/WSyslog.mjs:29`(`getFpFormatter` :27-32 函式內,唯一一處);`src/resolveFormatter.mjs` 不讀 `import.meta` | 已套 |
-| R4 | `src/resolveFormatter.mjs`(a)~(d);`src/WSyslog.mjs:23-32`(快取)、:396(首次 `WSyslog()` 時呼叫) | 已套 |
-| R5 | `toolg/gDistRollup.mjs` 之 external 與 globals(`'pino'`);`src/WSyslog.mjs:381-383`(瀏覽器版 pino 同步拋) | 已套 |
+| R3 | `src/WSyslog.mjs:30`(`getFpFormatter` :28-33 函式內,唯一一處);`src/resolveFormatter.mjs` 不讀 `import.meta` | 已套 |
+| R4 | `src/resolveFormatter.mjs`(a)~(d);`src/WSyslog.mjs:24-33`(快取)、:477(首次 `WSyslog()` 時呼叫) | 已套 |
+| R5 | `toolg/gDistRollup.mjs` 之 external 與 globals(`'pino'`);`src/WSyslog.mjs:462-464`(瀏覽器版 pino 同步拋) | 已套 |
 | R6 | `src/WSyslog.mjs` options(名稱與語意不變,`fdLog` 改傳絕對路徑仍為字串);事件名 `wsyslogFormatterError`(`src/WSyslog.mjs`、`src/formatter.mjs` 各一處);sk1209 只增:options 之 `sabFail`、事件參數之 `text`(任一端為舊版者忽略之,見 R25 規則五) | 已套 |
 | R7 | `test/tools/kit.mjs` 之 `buildPkg`(副本 + spawn 執行 `toolg/gDistRollup.mjs`)、`test/unit-bundle.test.mjs` | 已套 |
-| R8 | 規則一 `src/WSyslog.mjs:388-393`(訊息 `msgCreateFail` :141-151);規則二 `src/formatter.mjs:174-194`(切檔重建、內層 error 監聽)、:33-108(`recordFail`、`textErr`、`report`);規則三 `src/WSyslog.mjs:442-477`(監聽與轉發;`emitWriteError` :445-452 為唯一轉發點,事件名 `writeError`)、:751-753(dead 後不寫);規則四 `src/WSyslog.mjs` 之 `cleared`、`noticeAfterClear` 與 `wrap` 內之判斷;規則五 `src/formatter.mjs:139-148`(`reportOnce`)、:185(`'error'` 監聽)、:214(寫入回呼)、:137、:190-191(`opened`)、:231-244(`final` 等全部 `'close'`) | 已套 |
-| R9 | `src/WSyslog.mjs:632-678`(`clear`;盤點 `.flush(` 0 筆);規則二 :633-636(`genPm(` 1 處) | 已套 |
-| R10 | `src/WSyslog.mjs:436` | 已套 |
-| R11 | `src/WSyslog.mjs:653`(terminate 時 R8 之監聽仍在) | 已套 |
-| R12 | `src/WSyslog.mjs:128-130`(`isTimeZone`)、:352(timeZone 之 `rd.strict`)、:390-393(fdLog 可建立);`src/formatter.mjs:150-167`(`getTimeKey`:日期鍵取自 `datems2strTZ`／`datems2str`,時區無效即拋錯,規則二) | 已套 |
-| R13 | `src/WSyslog.mjs:422` | 已套 |
+| R8 | 規則一 `src/WSyslog.mjs:469-474`(訊息 `msgCreateFail` :150-160);規則二 `src/formatter.mjs:174-194`(切檔重建、內層 error 監聽)、:33-108(`recordFail`、`textErr`、`report`);規則三 `src/WSyslog.mjs:523-555`(監聽與轉發;`emitWriteError` :526-527 為唯一轉發點,事件名 `writeError`)、:836-838(dead 後不寫);規則四 `src/WSyslog.mjs` 之 `cleared`、`noticeAfterClear` 與 `wrap` 內之判斷;規則五 `src/formatter.mjs:139-148`(`reportOnce`)、:185(`'error'` 監聽)、:214(寫入回呼)、:137、:190-191(`opened`)、:231-244(`final` 等全部 `'close'`) | 已套 |
+| R9 | `src/WSyslog.mjs:717-763`(`clear`;盤點 `.flush(` 0 筆);規則二 :718-721(`genPm(` 1 處) | 已套 |
+| R10 | `src/WSyslog.mjs:517` | 已套 |
+| R11 | `src/WSyslog.mjs:738`(terminate 時 R8 之監聽仍在) | 已套 |
+| R12 | `src/WSyslog.mjs:137-139`(`isTimeZone`)、:433(timeZone 之 `rd.strict`)、:471-474(fdLog 可建立);`src/formatter.mjs:150-167`(`getTimeKey`:日期鍵取自 `datems2strTZ`／`datems2str`,時區無效即拋錯,規則二) | 已套 |
+| R13 | `src/WSyslog.mjs:503` | 已套 |
 | R14 | `src/WSyslog.mjs` `isFolder` 及其 2 處使用(fdLog 驗證、cleanLogs)(盤點 `fsIsFolder(` 1 筆) | 已套 |
 | R15 | `src/formatter.mjs:224-245`(`final`,判斷於 :228;另 :179 切檔時不 end 已毀損之串流) | 已套 |
 | R16 | `package.json` | 已套(無 `exports`) |
-| R17 | `src/WSyslog.mjs:386`(`fdLogAbs`)、:390、:391、:426(formatter options)、:567-601(cleanCore 讀刪以 fdLogAbs,事件 fp 以原 fdLog) | 已套 |
-| R18 | `src/WSyslog.mjs:344`、:358(`rd.strict`、`rd` 之預設);`src/formatter.mjs:115-118`、:121-124 | 刻意不收斂(兩處值相同) |
-| R19 | `src/WSyslog.mjs:447`(`writeError`)、:591(`'delete'`)、:746(等級事件,`wrap` 經 :766-771 套六等級);文件站點 `src/WSyslog.mjs:298`(JSDoc)、`README.md`〈Errors〉;盤點 `emit('error'` 0 筆 | 已套 |
-| R20 | `cleanCore` `src/WSyslog.mjs:567-601`(`auto && cleared` 之判斷 :585)、`cleanLogs` :602、`cleanAuto` :603;首次清理 :609-612(唯一一處 `setImmediate` 排程);每小時 :615-617;`stopAutoClean` :621-627(`clearImmediate` 與 `clearInterval` 只在此);clear 內 :638 呼叫一次;文件站點 `src/WSyslog.mjs:298`、`README.md`〈Notes〉 | 已套 |
+| R17 | `src/WSyslog.mjs:467`(`fdLogAbs`)、:471、:472、:507(formatter options)、:652-686(cleanCore 讀刪以 fdLogAbs,事件 fp 以原 fdLog) | 已套 |
+| R18 | `src/WSyslog.mjs:425`、:439(`rd.strict`、`rd` 之預設);`src/formatter.mjs:115-118`、:121-124 | 刻意不收斂(兩處值相同) |
+| R19 | `src/WSyslog.mjs:527`(`writeError`)、:676(`'delete'`)、:835(等級事件,`wrap` 經 :858-863 套六等級);文件站點 `src/WSyslog.mjs:364`(JSDoc)、`README.md`〈Errors〉;盤點 `emit('error'` 0 筆;規則二之 `emitEv` `src/WSyslog.mjs`(函數 `emitEv`)、`MSG_LISTENER_FAIL` | 已套 |
+| R20 | `cleanCore` `src/WSyslog.mjs:652-686`(`auto && cleared` 之判斷 :670)、`cleanLogs` :687、`cleanAuto` :688;首次清理 :694-697(唯一一處 `setImmediate` 排程);每小時 :700-702;`stopAutoClean` :706-712(`clearImmediate` 與 `clearInterval` 只在此);clear 內 :723 呼叫一次;文件站點 `src/WSyslog.mjs:364`、`README.md`〈Notes〉 | 已套 |
 | R21 | `src/WSyslog.mjs` 之 JSDoc `@returns` 與 `clear` 之註解;`README.md`〈Usage〉 | 已套 |
-| R22 | `src/WSyslog.mjs:320`(JSDoc 範例)、`README.md:55`、`g.mjs:20`、`test/unit-basic.test.mjs:24`、`test/unit-clear.test.mjs:84`(皆 `{ levelLimit: 1 }`) | 已套 |
-| R24 | `src/WSyslog.mjs:128-130`(`isTimeZone`)、:41-42(`CLEAR_TIME_LIMIT_*`)、:141-151(`msgCreateFail`)、:341(`getOptReader` 與 `keys`)、:344-348(fdLog)、:352(timeZone)、:355(numKeep 之 `rd.strictInt`)、:358(interval)、:360-364(numKeep 之預設)、:390-393(fdLog 不可建立之訊息)、:641-642(clear 之 `keys` 與 `timeLimit`);文件站點 JSDoc :289-298、`README.md`〈Options〉、〈Breaking changes〉 | 已套(逐鍵表見 R24 規則一) |
-| R23 | `src/WSyslog.mjs:154-282`(`STATS_*` 常數、`cutText`、`errMsgText` :180-187、`serializeMsg` :191-199、`toText`、`maskText`、`pickEventMsg`、`snapIgnoreEvents`);:561(`pino({ serializers: { msg: serializeMsg } }, transport)`,K14);:366-378(兩個 opt 鍵之讀取,共用 R24 之 `rd`);:680-732(`resetStats`、`recordStats`、`getStats`);:744(`wrap` 內先於 `ev.emit` 呼叫);:774-775(`ev.getStats`、`ev.resetStats`);文件站點 JSDoc :294-298、:312-316、`README.md`〈Run statistics〉 | 已套 |
-| R25 | `src/WSyslog.mjs:45-123`(`FAIL_SAB_*`、`FAIL_READ_*`、`readFail` :54-69、`MSG_EXIT_LOSS`、`markExit`、`relayTail`、`keepRelayLast`、`writeStderrSync`)、:398-406(`markExit()`、`bornExiting`、`sabFail`)、:428(options)、:438-440(`keepRelayLast`)、:466-475(`nFailRecv`、`onFormatterError`)、:479-546(`noticeLoss`、`relayFail`、`checkExit`、兩個方法之包裝)、:760-762(`wrap` 內遲到紀錄);`src/formatter.mjs:23-60`(共享記憶體格式、`recordFail`)、:63-74(`textErr`)、:77-108(`report`);文件站點 `src/WSyslog.mjs:298`(JSDoc)、`README.md`〈Errors〉之 Incomplete writes、〈Breaking changes〉 | 已套 |
+| R22 | `src/WSyslog.mjs:386`(JSDoc 範例)、`README.md:55`、`g.mjs:20`、`test/unit-basic.test.mjs:24`、`test/unit-clear.test.mjs:84`(皆 `{ levelLimit: 1 }`) | 已套 |
+| R24 | `src/WSyslog.mjs:137-139`(`isTimeZone`)、:42-43(`CLEAR_TIME_LIMIT_*`)、:150-160(`msgCreateFail`)、:422(`getOptReader` 與 `keys`)、:425-429(fdLog)、:433(timeZone)、:436(numKeep 之 `rd.strictInt`)、:439(interval)、:441-445(numKeep 之預設)、:471-474(fdLog 不可建立之訊息)、:726-727(clear 之 `keys` 與 `timeLimit`);文件站點 JSDoc :355-364、`README.md`〈Options〉、〈Breaking changes〉 | 已套(逐鍵表見 R24 規則一) |
+| R23 | `src/WSyslog.mjs:163-348`(`STATS_*` 常數、`cutText`、`errMsgText` :189-196、`serializeMsg` :200-208、`toText`、`maskText`、`pickEventMsg`、`snapIgnoreEvents`);:646(`pino({ serializers: { event, msg } }, transport)`,K14 與規則三);:447-459(兩個 opt 鍵之讀取,共用 R24 之 `rd`);:765-822(`resetStats`、`recordStats`、`getStats`);:834(`wrap` 內先於 `emitEv` 呼叫);:866-867(`ev.getStats`、`ev.resetStats`);文件站點 JSDoc :360-364、:378-382、`README.md`〈Run statistics〉 | 已套 |
+| R25 | `src/WSyslog.mjs:46-132`(`FAIL_SAB_*`、`FAIL_READ_*`、`readFail` :55-70、`MSG_EXIT_LOSS`、`markExit`、`relayTail`、`keepRelayLast`、`writeStderrSync`)、:479-487(`markExit()`、`bornExiting`、`sabFail`)、:509(options)、:519-521(`keepRelayLast`)、:544-553(`nFailRecv`、`onFormatterError`)、:557-624(`noticeLoss`、`relayFail`、`checkExit`、兩個方法之包裝)、:845-847(`wrap` 內遲到紀錄);`src/formatter.mjs:23-60`(共享記憶體格式、`recordFail`)、:63-74(`textErr`)、:77-108(`report`);文件站點 `src/WSyslog.mjs:364`(JSDoc)、`README.md`〈Errors〉之 Incomplete writes、〈Breaking changes〉 | 已套 |
 
 ## 三之一、測試對照(`npm test`:`mocha --parallel "test/*.test.mjs" --timeout 180000`)
 
@@ -94,8 +96,9 @@
 | `test/unit-lifecycle.test.mjs` | R9、R10、R11、R12(timeZone 無效之 V19 固定訊息,R24) | 7 |
 | `test/unit-exit.test.mjs` | R25、R8 規則五、R6(K15 退出訊息:放棄時出現、資料完整時不出現、不重複通報、監聽器上限門檻;K16 寫檔失敗之通報、逐次、單一出口與去重、任一端舊版;2026-12-28 sl1726 增共享記憶體之讀取端、關閉時失敗、`clear()` 逾時) | 41 |
 | `test/unit-formatterFail.test.mjs` | R8 規則五、R25 規則四(直接呼叫 formatter 並替換 `fs`:收尾等全部內層串流關閉;共享記憶體捨最舊、恰容得下與少 1 位元組、至多 8 次、單次容不下、非字串欄位為 null、改寫期間位元組數為 0) | 7 |
-| `test/unit-opt.test.mjs` | R24(fdLog 非字串/空字串/含 NUL、opt 非一般物件、嚴格鍵之序與先於警告、未給之預設、timeZone 無效、numKeep 無效與有效值之轉換、嚴格鍵讀取拋錯、interval 之警告、繼承之鍵不讀、clear 之 timeLimit 與其警告、讀取順序〔`debug`、`funLog` 最後〕) | 15 |
+| `test/unit-listener.test.mjs` | R19 規則二(監聽者拋錯或回傳被拒之 Promise 時,其餘監聽者照常收到、log 方法不拋錯、宿主存活、照常寫檔、每實例只告知一次) | 4 |
+| `test/unit-opt.test.mjs` | R24(fdLog 非字串/空字串/含 NUL、opt 非一般物件、嚴格鍵之序與先於警告、未給之預設、timeZone 無效、numKeep 無效與有效值之轉換、嚴格鍵讀取拋錯、interval 之警告、繼承之鍵不讀、clear 之 timeLimit 與其警告、讀取順序〔`debug`、`funLog` 最後〕、警告每行程每鍵一次) | 16 |
 | `test/unit-pathchars.test.mjs` | R13 | 4 |
-| `test/unit-stats.test.mjs` | R23(計數、依 event、最近則與輪替、statsKeep 與 statsIgnoreEvents 之有效值/無效值/邊界/debug 警告/快照、opt 須為一般物件且只讀自有屬性(V4)、讀取拋錯之警告與每鍵只取一次(V11、K9)、34 種呼叫形式與 log 檔逐案比對、值為 Error 物件之引數〔K14:寫出與統計皆為 message 字串,2026-12-07 sl916 mutcheck 補特徵測試、sl916b 改為斷言一致〕、遮罩與截斷與邊界、有界、快照、resetStats、不改變寫出與事件、統計先於 emit、統計內部失敗隔離、clear 後、dist 載入) | 29 |
+| `test/unit-stats.test.mjs` | R23(計數、依 event、最近則與輪替、statsKeep 與 statsIgnoreEvents 之有效值/無效值/邊界/debug 警告/快照、opt 須為一般物件且只讀自有屬性(V4)、讀取拋錯之警告與每鍵只取一次(V11、K9)、34 種呼叫形式與 log 檔逐案比對、值為 Error 物件之引數〔K14:寫出與統計皆為 message 字串,2026-12-07 sl916 mutcheck 補特徵測試、sl916b 改為斷言一致〕、遮罩與截斷與邊界、有界、快照、resetStats、不改變寫出與事件、統計先於 emit、統計內部失敗隔離、clear 後、dist 載入、物件值取其寫出之值而 `toJSON` 只呼叫一次、msg 為 Symbol 或其 `toJSON` 之回傳無法寫成 JSON 者仍寫出該筆) | 34 |
 
 共用工具:`test/tools/kit.mjs`(不帶 `.test.`,不被 mocha 收集);故障注入 `test/fixtures/preload-ts-worker.mjs`(經子程序之 `NODE_OPTIONS=--import=` 載入);暫存一律 `test/_tmp/<案名>/`,各檔 `after` 清除。
