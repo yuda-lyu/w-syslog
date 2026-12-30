@@ -28,7 +28,7 @@ let FAIL_KEEP = 8
 let FAIL_TEXT_MAX = 500 //各字串欄位至多保留字元數; 跳脫字元與多位元組字元仍可使JSON超出共享記憶體, 另由recordFail捨最舊者
 
 
-//recordFail, hist為本串流之失敗紀錄, info之各值須為字串或null; 回傳是否已記入, 未給sabFail(舊版主緒、直接呼叫formatter)或單次即容不下時不記; 永不拋錯
+//recordFail, hist為本串流之失敗紀錄, info之各值須為字串或null; 回傳是否已記入, 未給sabFail(舊版主緒、直接呼叫formatter)或單次即容不下時不記且不動hist; 永不拋錯
 //主緒可能同時讀取(R25): 改寫內容期間位元組數為0, 寫完才填回並加次數, 使讀到新次數者讀得到內容
 let recordFail = (sabFail, hist, info) => {
     try {
@@ -41,12 +41,13 @@ let recordFail = (sabFail, hist, info) => {
             t[k] = isestr(v) ? v.slice(0, FAIL_TEXT_MAX) : v
         }
         let buf = Buffer.from(sabFail, FAIL_SAB_HEAD)
+        let isOver = (ts) => Buffer.byteLength(JSON.stringify(ts)) > buf.length
+        if (isOver([t])) {
+            return false //先於更動hist, 使先前已記入者於其後改寫時仍在
+        }
         hist.push(t)
-        while (hist.length > FAIL_KEEP || Buffer.byteLength(JSON.stringify(hist)) > buf.length) {
+        while (hist.length > FAIL_KEEP || isOver(hist)) {
             hist.shift()
-            if (hist.length === 0) {
-                return false
-            }
         }
         Atomics.store(ia, 1, 0)
         let n = buf.write(JSON.stringify(hist), 'utf8')

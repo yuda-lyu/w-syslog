@@ -177,6 +177,15 @@ describe('formatter write failures', function() {
         assert.strict.deepEqual(rs.map((r) => [r.i, r.message]), [[1, 'short']])
     })
 
+    it('K16(R8): 1次失敗即容不下者只略過該次, 先前已記入者於其後之改寫仍保留', async function() {
+        let sabFail = new SharedArrayBuffer(1024)
+        let lines = await runFails('skip', [mkErr('a'), mkErr('b'), mkErr('x'.repeat(500), { path: 'p'.repeat(500) }), mkErr('c')], sabFail)
+        assert.strict.equal(lines.length, 4, '略過者仍寫stderr')
+        let { nFail, rs } = readSab(sabFail)
+        assert.strict.equal(nFail, 3)
+        assert.strict.deepEqual(rs.map((r) => [r.i, r.message]), [[1, 'a'], [2, 'b'], [3, 'c']])
+    })
+
     it('K16(R8): 錯誤之code、syscall、path非字串者記為null, 不影響該次與其後失敗之記錄', async function() {
         let sabFail = new SharedArrayBuffer(16 * 1024)
         let errs = [mkErr('e1', { code: 1n }), mkErr('e2', { syscall: () => {} }), mkErr('e3', { path: Buffer.from('p') }), mkErr('e4', { path: 'p4' })]
